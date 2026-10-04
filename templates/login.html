@@ -18,7 +18,7 @@
         {% if error %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
         <div class="field">
           <label for="phone">Phone number</label>
-          <input id="phone" name="phone" type="tel" placeholder="+33 6 12 34 56 78" autocomplete="tel" maxlength="30" value="{{ request.form.get('phone', '') }}" required>
+          {% include '_phone_field.html' %}
         </div>
 
         <div class="form-link-row">

@@ -1,0 +1,8 @@
+<div class="phone-row">
+  <select name="country" id="country" aria-label="Country calling code" autocomplete="country" required>
+    {% for country in phone_countries %}
+    <option value="{{ country.region }}" {% if request.form.get('country', 'FR') == country.region %}selected{% endif %}>{{ country.dial }} {{ country.name }}</option>
+    {% endfor %}
+  </select>
+  <input id="phone" name="phone" type="tel" placeholder="06 12 34 56 78" autocomplete="tel-national" maxlength="30" value="{{ request.form.get('phone', '') }}" required>
+</div>

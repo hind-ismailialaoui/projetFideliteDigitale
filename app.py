@@ -1,13 +1,21 @@
 import os
+import base64
+import json
 import re
 import secrets
+import unicodedata
 from datetime import timedelta
+from functools import lru_cache
 
+import httpx
 import phonenumbers
+from babel import Locale
 from dotenv import load_dotenv
 from email_validator import EmailNotValidError, validate_email
-from flask import Flask, abort, redirect, render_template, request, session, url_for
+from flask import Flask, abort, jsonify, redirect, render_template, request, session, url_for
 from supabase import ClientOptions, create_client
+import email_verification
+import account_recovery as recovery
 
 load_dotenv()
 
@@ -20,7 +28,13 @@ app.config.update(
     SESSION_COOKIE_SECURE=os.environ.get("SESSION_COOKIE_SECURE") == "true",
     PERMANENT_SESSION_LIFETIME=timedelta(hours=1),
     MAX_CONTENT_LENGTH=16 * 1024,
+    EMAIL_VERIFICATION_DB=os.environ.get("EMAIL_VERIFICATION_DB") or os.path.join(app.instance_path, "email_verification.sqlite3"),
 )
+
+
+@app.errorhandler(RuntimeError)
+def service_unavailable(error):
+    return render_template("account_recovery.html", error="This service is temporarily unavailable. Please try again later."), 503
 
 
 def auth_client():
@@ -43,16 +57,68 @@ def protect_forms():
         abort(400)
 
 
-def normalized_phone(value):
-    if not value.startswith("+"):
-        raise ValueError("Include your country code, for example +33 6 12 34 56 78.")
+def normalized_phone(value, region="FR"):
+    if region not in phonenumbers.SUPPORTED_REGIONS:
+        raise ValueError("Select a valid country code.")
     try:
-        phone = phonenumbers.parse(value, None)
+        phone = phonenumbers.parse(value, region)
     except phonenumbers.NumberParseException:
         raise ValueError("Enter a valid international phone number.") from None
     if not phonenumbers.is_valid_number(phone):
         raise ValueError("Enter a valid international phone number.")
+    if phone.country_code != phonenumbers.country_code_for_region(region):
+        raise ValueError("The phone number does not match the selected country code.")
     return phonenumbers.format_number(phone, phonenumbers.PhoneNumberFormat.E164)
+
+
+@app.context_processor
+def phone_countries():
+    names = Locale.parse("en").territories
+    countries = sorted(({
+        "region": region,
+        "name": names.get(region, region),
+        "dial": "+" + str(phonenumbers.country_code_for_region(region)),
+    } for region in phonenumbers.SUPPORTED_REGIONS), key=lambda item: item["name"])
+    return {"phone_countries": countries}
+
+
+def city_search_key(value):
+    return "".join(c for c in unicodedata.normalize("NFKD", value.casefold())
+                   if not unicodedata.combining(c))
+
+
+@lru_cache(maxsize=1)
+def french_cities():
+    # Keep the official directory in memory; never trust a city name sent by a form.
+    try:
+        response = httpx.get("https://geo.api.gouv.fr/communes", params={
+            "fields": "nom,code,codesPostaux", "format": "json",
+        }, timeout=20)
+        response.raise_for_status()
+        return {city["code"]: city for city in response.json()}
+    except (httpx.HTTPError, ValueError, KeyError, TypeError):
+        raise RuntimeError("City selection is temporarily unavailable. Please try again.") from None
+
+
+@app.get("/api/cities")
+def cities():
+    query = city_search_key(request.args.get("q", "").strip()[:100])
+    if len(query) < 2:
+        return jsonify([])
+    try:
+        matches = [city for city in french_cities().values()
+                   if query in city_search_key(city["nom"])
+                   or any(code.startswith(query) for code in city.get("codesPostaux", []))]
+        matches.sort(key=lambda city: (not city_search_key(city["nom"]).startswith(query), city["nom"]))
+        return jsonify([{
+            "code": city["code"], "name": city["nom"],
+            "label": city["nom"] + " (" + next(
+                (postal for postal in city.get("codesPostaux", []) if postal.startswith(query)),
+                next(iter(city.get("codesPostaux", [])), city["code"]),
+            ) + ")",
+        } for city in matches[:30]])
+    except RuntimeError as exc:
+        return jsonify({"error": str(exc)}), 503
 
 
 def recovery_email(value):
@@ -68,13 +134,17 @@ def phone_form(register=False):
     status = 200
     if request.method == "POST":
         try:
-            phone = normalized_phone(request.form.get("phone", "").strip())
+            phone = normalized_phone(request.form.get("phone", "").strip(),
+                                     request.form.get("country", "FR"))
             options = {"should_create_user": register}
             if register:
-                city = request.form.get("city", "").strip()
-                if not city or len(city) > 100:
-                    raise ValueError("Enter your city (100 characters maximum).")
-                metadata = {"city": city}
+                code = request.form.get("city_code", "")
+                if not re.fullmatch(r"[0-9A-Z]{5}", code):
+                    raise ValueError("Select a city from the list.")
+                city = french_cities().get(code)
+                if not city:
+                    raise ValueError("Select a city from the list.")
+                metadata = {"city": city["nom"], "city_code": city["code"]}
                 email = request.form.get("recovery_email", "").strip()
                 if email:
                     metadata["recovery_email"] = recovery_email(email)
@@ -95,16 +165,191 @@ def phone_form(register=False):
 @app.route("/")
 @app.route("/home")
 def home():
+    user = authenticated_user()
+    if not user:
+        return redirect(url_for("login"))
+    name = user_display_name(user)
+    if not name:
+        return redirect(url_for("choose_name"))
+    return render_template("home.html", display_name=name)
+
+
+def authenticated_user():
     token = session.get("access_token")
     if not token:
-        return redirect(url_for("login"))
+        return None
     try:
-        if not auth_client().get_user(token).user:
+        user = auth_client().get_user(token).user
+        if not user:
             raise ValueError("Invalid session")
+        cutoff = recovery.revoked_at(app.config["EMAIL_VERIFICATION_DB"], user.id)
+        if session.get("recovery_version") != cutoff:
+            raise ValueError("Session revoked after recovery")
+        if cutoff is not None:
+            # Decode only after Supabase has authenticated this token.
+            payload = token.split(".")[1]
+            claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+            if claims.get("iat", 0) <= cutoff:
+                raise ValueError("Session revoked after recovery")
+        return user
     except Exception:
         session.clear()
+        return None
+
+
+def user_display_name(user):
+    name = (user.user_metadata or {}).get("display_name")
+    return name.strip() if isinstance(name, str) else ""
+
+
+@app.route("/choose-name", methods=["GET", "POST"])
+def choose_name():
+    user = authenticated_user()
+    if not user:
         return redirect(url_for("login"))
-    return render_template("home.html")
+    if user_display_name(user):
+        return redirect(url_for("home"))
+    error = None
+    status = 200
+    if request.method == "POST":
+        name = " ".join(request.form.get("display_name", "").split())
+        if not name or len(name) > 40 or any(unicodedata.category(c).startswith("C") for c in name):
+            error, status = "Choose a name between 1 and 40 characters.", 400
+        elif not session.get("refresh_token"):
+            return redirect(url_for("login"))
+        else:
+            try:
+                auth = auth_client()
+                auth.set_session(session["access_token"], session["refresh_token"])
+                result = auth.update_user({"data": {"display_name": name}})
+                if not result.user or user_display_name(result.user) != name:
+                    raise ValueError("Name was not saved")
+                return redirect(url_for("home"))
+            except Exception:
+                error, status = "Unable to save your name. Please try again.", 502
+    return render_template("choose_name.html", error=error), status
+
+
+@app.get("/preview/home")
+def preview_home():
+    if not app.debug:
+        abort(404)
+    return render_template("home.html", display_name="Alex", preview=True)
+
+
+@app.route("/account", methods=["GET", "POST"])
+def account():
+    user = authenticated_user()
+    if not user:
+        return redirect(url_for("login"))
+    metadata = user.user_metadata or {}
+    profile = {
+        "display_name": user_display_name(user),
+        "city": metadata.get("city") or "",
+        "city_code": metadata.get("city_code") or "",
+        "recovery_email": metadata.get("recovery_email") or "",
+        "phone": "+" + user.phone.lstrip("+") if user.phone else "",
+    }
+    error = None
+    status = 200
+    if request.method == "POST":
+        for field in ("display_name", "city", "city_code", "recovery_email"):
+            profile[field] = request.form.get(field, "").strip()
+        try:
+            name = " ".join(profile["display_name"].split())
+            if not name or len(name) > 40 or any(unicodedata.category(c).startswith("C") for c in name):
+                raise ValueError("Choose a name between 1 and 40 characters.")
+            code = profile["city_code"]
+            if not re.fullmatch(r"[0-9A-Z]{5}", code):
+                raise ValueError("Select a city from the list.")
+            city = french_cities().get(code)
+            if not city:
+                raise ValueError("Select a city from the list.")
+            email = recovery_email(profile["recovery_email"]) if profile["recovery_email"] else None
+            if not session.get("refresh_token"):
+                return redirect(url_for("login"))
+            auth = auth_client()
+            auth.set_session(session["access_token"], session["refresh_token"])
+            result = auth.update_user({"data": {
+                "display_name": name, "city": city["nom"], "city_code": code,
+                "recovery_email": email,
+            }})
+            if not result.user:
+                raise RuntimeError("Unable to save your account. Please try again.")
+            if email != (metadata.get("recovery_email") or None):
+                email_verification.invalidate(app.config["EMAIL_VERIFICATION_DB"], user.id)
+            return redirect(url_for("home"))
+        except ValueError as exc:
+            error, status = str(exc), 400
+        except RuntimeError as exc:
+            error, status = str(exc), 503
+        except Exception:
+            error, status = "Unable to save your account. Please try again.", 502
+    verified = bool(profile["recovery_email"]) and email_verification.is_verified(
+        app.config["EMAIL_VERIFICATION_DB"], user.id, profile["recovery_email"])
+    return render_template("account.html", profile=profile, error=error, email_verified=verified,
+                           saved_email=metadata.get("recovery_email") or ""), status
+
+
+@app.route("/account/email-verification", methods=["GET", "POST"])
+def verify_recovery_email():
+    user = authenticated_user()
+    if not user:
+        return redirect(url_for("login"))
+    email = (user.user_metadata or {}).get("recovery_email")
+    if not email:
+        return redirect(url_for("account"))
+    email = recovery_email(email)
+    path = app.config["EMAIL_VERIFICATION_DB"]
+    if email_verification.is_verified(path, user.id, email):
+        return redirect(url_for("account"))
+    error = None
+    status = 200
+    if request.method == "POST":
+        code = request.form.get("code", "").strip()
+        # Invalid formats also count as attempts; the code is checked only on the server.
+        if email_verification.verify_code(path, app.secret_key, user.id, email, code):
+            return redirect(url_for("account"))
+        error, status = "Invalid or expired code. Please try again or request a new code.", 400
+    return render_template("verify_email.html", email=email, error=error), status
+
+
+@app.post("/account/email-verification/send")
+def send_recovery_email_code():
+    user = authenticated_user()
+    if not user:
+        return redirect(url_for("login"))
+    email = (user.user_metadata or {}).get("recovery_email")
+    if not email:
+        return redirect(url_for("account"))
+    try:
+        email = recovery_email(email)
+        path = app.config["EMAIL_VERIFICATION_DB"]
+        if email_verification.is_verified(path, user.id, email):
+            return redirect(url_for("account"))
+        email_verification.send_code(path, app.secret_key, user.id, email)
+        return redirect(url_for("verify_recovery_email"))
+    except ValueError as exc:
+        return render_template("verify_email.html", email=email, error=str(exc)), 429
+    except RuntimeError as exc:
+        return render_template("verify_email.html", email=email, error=str(exc)), 503
+
+
+@app.get("/preview/account")
+def preview_account():
+    if not app.debug:
+        abort(404)
+    return render_template("account.html", preview=True, profile={
+        "display_name": "Alex", "phone": "+33612345678", "city": "Paris",
+        "city_code": "75056", "recovery_email": "",
+    })
+
+
+@app.get("/preview/choose-name")
+def preview_choose_name():
+    if not app.debug:
+        abort(404)
+    return render_template("choose_name.html")
 
 
 @app.route("/login", methods=["GET", "POST"])
@@ -136,7 +381,9 @@ def verify_code():
                 session.clear()
                 session.permanent = True
                 session["access_token"] = result.session.access_token
-                return redirect(url_for("home"))
+                session["refresh_token"] = result.session.refresh_token
+                session["recovery_version"] = recovery.revoked_at(app.config["EMAIL_VERIFICATION_DB"], result.user.id)
+                return redirect(url_for("home" if user_display_name(result.user) else "choose_name"))
             except RuntimeError as exc:
                 error, status = str(exc), 503
             except Exception:
@@ -150,12 +397,72 @@ def account_recovery():
     status = 200
     if request.method == "POST":
         try:
-            recovery_email(request.form.get("recovery_email", "").strip())
-            # Recovery needs a verified email and a dedicated number-change flow.
-            error, status = "Account recovery is not available yet. Please try again later.", 503
+            email = recovery_email(request.form.get("recovery_email", "").strip())
+            if not recovery.configured():
+                raise RuntimeError("Account recovery is not available yet. Please try again later.")
+            session["recovery_token"] = recovery.start(
+                app.config["EMAIL_VERIFICATION_DB"], app.secret_key, email, request.remote_addr or "unknown")
+            return redirect(url_for("recovery_email_code"))
         except ValueError as exc:
             error, status = str(exc), 400
+        except Exception:
+            error, status = "Account recovery is not available yet. Please try again later.", 503
     return render_template("account_recovery.html", error=error), status
+
+
+@app.route("/account-recovery/email-code", methods=["GET", "POST"])
+def recovery_email_code():
+    token = session.get("recovery_token")
+    if not token:
+        return redirect(url_for("account_recovery"))
+    error = None
+    if request.method == "POST":
+        if recovery.verify_email(app.config["EMAIL_VERIFICATION_DB"], app.secret_key, token,
+                                 request.form.get("code", "").strip()):
+            return redirect(url_for("recovery_phone"))
+        error = "Invalid or expired code. Please try again or start again."
+    return render_template("recovery_step.html", step="email", error=error), 400 if error else 200
+
+
+@app.route("/account-recovery/phone", methods=["GET", "POST"])
+def recovery_phone():
+    token = session.get("recovery_token", "")
+    path = app.config["EMAIL_VERIFICATION_DB"]
+    if not recovery.get_request(path, token, "phone") and not recovery.get_request(path, token, "sms"):
+        return redirect(url_for("account_recovery"))
+    error = None
+    status = 200
+    if request.method == "POST":
+        try:
+            phone = normalized_phone(request.form.get("phone", "").strip(), request.form.get("country", "FR"))
+            recovery.send_sms(path, token, phone)
+            return redirect(url_for("recovery_sms_code"))
+        except ValueError as exc:
+            error, status = str(exc), 400
+        except RuntimeError as exc:
+            error, status = str(exc), 503
+    return render_template("recovery_step.html", step="phone", error=error), status
+
+
+@app.route("/account-recovery/sms-code", methods=["GET", "POST"])
+def recovery_sms_code():
+    token = session.get("recovery_token", "")
+    path = app.config["EMAIL_VERIFICATION_DB"]
+    pending = recovery.get_request(path, token, "sms")
+    if not pending:
+        return redirect(url_for("account_recovery"))
+    error = None
+    if request.method == "POST":
+        if recovery.finish(path, token, request.form.get("code", "").strip()):
+            session.clear()
+            return redirect(url_for("recovery_complete"))
+        error = "Unable to confirm this number. Check the code or start again."
+    return render_template("recovery_step.html", step="sms", phone=pending["phone"], error=error), 400 if error else 200
+
+
+@app.get("/account-recovery/complete")
+def recovery_complete():
+    return render_template("recovery_step.html", step="complete")
 
 
 @app.post("/logout")

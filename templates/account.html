@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SOGRA — Account</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/register.js" defer></script>
+</head>
+<body>
+  <main class="account-page">
+    <section class="account-shell">
+      <div class="account-heading">
+        <h1>Account</h1>
+        <a class="icon-button" href="{{ url_for('preview_home' if preview else 'home') }}" aria-label="Close account" title="Close">&times;</a>
+      </div>
+      <form id="send-email-code" action="/account/email-verification/send" method="POST">
+        <input type="hidden" name="csrf_token" value="{{ session.csrf_token }}">
+      </form>
+      <form class="account-form" action="/account" method="POST">
+        <input type="hidden" name="csrf_token" value="{{ session.csrf_token }}">
+        {% if error %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
+        <div class="field">
+          <label for="display-name">Display name</label>
+          <input id="display-name" name="display_name" type="text" autocomplete="nickname" maxlength="40" value="{{ profile.display_name }}" required>
+        </div>
+        <div class="field">
+          <label for="phone">Phone number</label>
+          <input id="phone" type="tel" value="{{ profile.phone }}" readonly aria-readonly="true">
+        </div>
+        <div class="field">
+          <label for="city">City</label>
+          <input id="city" name="city" type="text" placeholder="City or postal code" list="city-options" autocomplete="off" maxlength="150" aria-describedby="city-status" value="{{ profile.city }}" required>
+          <input id="city-code" name="city_code" type="hidden" value="{{ profile.city_code }}">
+          <datalist id="city-options"></datalist>
+          <p id="city-status" class="field-help" role="status" aria-live="polite"></p>
+        </div>
+        <div class="field">
+          <label for="recovery-email">Recovery email (optional)</label>
+          <input id="recovery-email" name="recovery_email" type="email" autocomplete="email" maxlength="254" value="{{ profile.recovery_email }}" aria-describedby="recovery-help">
+          <p class="field-help" id="recovery-help">Used only if you lose access to your phone number. Never used for marketing.</p>
+          {% if profile.recovery_email and profile.recovery_email == saved_email and not preview %}
+          {% if email_verified %}
+          <p class="field-help">Recovery email verified</p>
+          {% else %}
+          <button class="account-save" type="submit" form="send-email-code">Verify recovery email</button>
+          {% endif %}
+          {% endif %}
+        </div>
+        <button class="account-save" type="submit">Save</button>
+      </form>
+    </section>
+  </main>
+</body>
+</html>

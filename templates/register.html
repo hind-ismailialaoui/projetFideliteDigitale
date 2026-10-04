@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>SOGRA — Register</title>
   <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/register.js" defer></script>
 </head>
 <body>
   <main class="auth-page">
@@ -18,12 +19,16 @@
         {% if error %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
         <div class="field">
           <label for="phone">Phone number *</label>
-          <input id="phone" name="phone" type="tel" placeholder="+33 6 12 34 56 78" autocomplete="tel" maxlength="30" value="{{ request.form.get('phone', '') }}" required>
+          {% include '_phone_field.html' %}
         </div>
 
         <div class="field">
           <label for="city">City *</label>
-          <input id="city" name="city" type="text" placeholder="Paris" autocomplete="address-level2" maxlength="100" value="{{ request.form.get('city', '') }}" required>
+          <input id="city" name="city" type="text" placeholder="City or postal code" autocomplete="off" list="city-options" maxlength="150" aria-describedby="city-status" value="{{ request.form.get('city', '') }}" required>
+          <datalist id="city-options"></datalist>
+          <input id="city-code" name="city_code" type="hidden" value="{{ request.form.get('city_code', '') }}">
+          <p id="city-status" class="field-help" role="status" aria-live="polite"></p>
+          <noscript><p class="form-error">JavaScript is required to select your city.</p></noscript>
         </div>
 
         <div class="field">

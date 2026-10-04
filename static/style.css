@@ -108,7 +108,8 @@ a {
 }
 
 /* Champs de saisie de tous les formulaires. */
-.field input {
+.field input,
+.field select {
   width: 100%; /* Remplit la largeur intérieure du formulaire. */
   height: 32px; /* HAUTEUR des champs. */
   padding: 0 10px; /* Espace entre le texte et les bords gauche/droit du champ. */
@@ -128,9 +129,26 @@ a {
 }
 
 /* Aspect du champ actif après un clic ou une sélection au clavier. */
-.field input:focus {
+.field input:focus,
+.field select:focus {
   border-color: #111111; /* Couleur du contour du champ actif. */
   box-shadow: 0 0 0 3px rgba(0, 0, 0, 0.05); /* Décalages X/Y, flou, épaisseur, couleur : halo de 3px, noir à 5 % d'opacité. */
+}
+
+/* Téléphone : indicatif à gauche, numéro national à droite. */
+.phone-row {
+  display: grid; /* Place les deux champs sur la même ligne. */
+  grid-template-columns: minmax(0, 100px) minmax(0, 1fr); /* Largeur du menu pays et espace restant pour le numéro. */
+  gap: 6px; /* Distance entre l'indicatif et le numéro. */
+}
+
+.phone-row > * {
+  min-width: 0; /* Empêche les noms de pays longs d'élargir le formulaire. */
+}
+
+.field select {
+  padding: 0 4px; /* Espace intérieur du menu pays. */
+  text-overflow: ellipsis; /* Tronque les noms trop longs dans le menu fermé. */
 }
 
 /* Espace avant un bouton placé directement après un champ. */
@@ -232,29 +250,160 @@ a {
   color: var(--text); /* Couleur du lien au survol. */
 }
 
-/* Mise en page de Home. */
-.welcome-page {
-  min-height: 100vh; /* Occupe au moins toute la hauteur de l'écran. */
-  display: grid; /* Active une grille pour placer les éléments. */
-  place-content: center; /* Centre l'ensemble du contenu horizontalement et verticalement. */
-  justify-items: center; /* Centre chaque élément dans sa colonne. */
-  gap: 15px; /* Distance entre les éléments, si plusieurs sont présents. */
-  padding: 17px; /* Distance minimale entre le contenu et les bords. */
-  text-align: center; /* Centre le texte. */
+/* Header Home : logo à gauche, bouton Settings à droite. */
+.home-header {
+  display: flex; /* Aligne logo et icône sur une ligne. */
+  align-items: center; /* Centre les éléments verticalement. */
+  justify-content: space-between; /* Place les éléments aux deux extrémités. */
+  min-height: 72px; /* Hauteur minimale du header. */
+  padding: 12px 24px; /* Espaces intérieur vertical et horizontal. */
+  border-bottom: 1px solid var(--border); /* Ligne séparatrice sous le header. */
 }
 
-/* S'applique si un logo est ajouté dans Home. */
-.welcome-page .brand-logo {
-  margin: 0; /* Retire les marges du logo ; gap gère les espaces dans la grille. */
+.home-logo {
+  width: 44px; /* Largeur du logo dans le header. */
+  height: 44px; /* Hauteur du logo dans le header. */
+  object-fit: contain; /* Conserve les proportions du logo. */
+}
+
+.icon-button {
+  display: grid; /* Centre l'icône dans le bouton. */
+  place-items: center; /* Centre dans les deux directions. */
+  width: 40px; /* Largeur fixe de la zone cliquable. */
+  height: 40px; /* Hauteur fixe de la zone cliquable. */
+  padding: 0; /* Aucun espace supplémentaire autour de l'icône. */
+  border: 0; /* Aucun contour au repos. */
+  border-radius: 6px; /* Arrondi du fond au survol. */
+  background: transparent; /* Fond invisible au repos. */
+  color: var(--text); /* Couleur de l'icône de fermeture. */
+  font-size: 24px; /* Taille du symbole de fermeture. */
+  cursor: pointer; /* Curseur en forme de main. */
+}
+
+.icon-button:hover {
+  background: #f1f3f2; /* Fond discret au survol. */
+}
+
+.icon-button:focus-visible {
+  outline: 2px solid var(--text); /* Repère visible pour la navigation clavier. */
+  outline-offset: 2px; /* Distance du contour de focus. */
+}
+
+/* Texte de bienvenue immédiatement sous le header. */
+.welcome-page {
+  padding: 20px 24px; /* Distance sous le header et alignement horizontal avec le logo. */
+  text-align: left; /* Aligne le message à gauche. */
 }
 
 /* Titre Welcome sur Home. */
 .welcome-page h1 {
+  max-width: 100%; /* Limite la largeur du titre contenant le nom choisi. */
+  overflow-wrap: anywhere; /* Permet aux noms longs de revenir à la ligne. */
   margin: 0; /* Supprime les marges natives du titre. */
-  font-size: 36px; /* Taille du titre sur ordinateur. */
+  font-size: 24px; /* Taille du texte de bienvenue sur ordinateur. */
   line-height: 1.1; /* Hauteur de ligne relative à la taille du titre. */
   letter-spacing: 0; /* Espacement supplémentaire entre les lettres. */
   font-weight: 700; /* Épaisseur du titre. */
+}
+
+/* Fenêtre Settings, visible uniquement après clic sur l'icône. */
+.settings-dialog {
+  width: min(320px, calc(100% - 32px)); /* Largeur maximale avec marge sur mobile. */
+  padding: 20px; /* Espace intérieur de la fenêtre. */
+  border: 1px solid var(--border); /* Contour de la fenêtre. */
+  border-radius: 8px; /* Arrondi des coins. */
+}
+
+.settings-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.25); /* Assombrit la page derrière la fenêtre. */
+}
+
+.settings-heading {
+  display: flex; /* Place le titre et la fermeture sur une ligne. */
+  justify-content: space-between; /* Fermeture à droite. */
+  align-items: center; /* Alignement vertical. */
+  margin-bottom: 16px; /* Distance avant les actions. */
+}
+
+.settings-heading h2 {
+  margin: 0; /* Retire les marges par défaut du titre. */
+  font-size: 18px; /* Taille du titre Settings. */
+}
+
+.settings-actions button,
+.settings-link {
+  display: grid; /* Centre les textes Account et Logout. */
+  place-items: center; /* Centre dans les deux directions. */
+  margin-bottom: 8px; /* Espace entre les actions. */
+  text-decoration: none; /* Retire le soulignement du lien Account. */
+  width: 100%; /* Largeur du bouton Logout. */
+  height: 36px; /* Hauteur du bouton Logout. */
+  border: 1px solid var(--border); /* Contour du bouton. */
+  border-radius: 6px; /* Arrondi du bouton. */
+  background: #fff; /* Fond du bouton. */
+  color: var(--text); /* Couleur du texte. */
+  font: inherit; /* Police commune au site. */
+  cursor: pointer; /* Curseur cliquable. */
+}
+
+/* Logout : couleurs distinctes pour l'action de déconnexion. */
+.settings-actions .logout-button {
+  background: #fff1f0; /* Fond rouge clair. */
+  color: #b42318; /* Texte rouge. */
+  border-color: #d92d20; /* Contour rouge. */
+}
+
+.settings-actions .logout-button:hover {
+  background: #fee4e2; /* Fond légèrement plus soutenu au survol. */
+}
+
+/* Page Account : formulaire ouvert, sans cadre supplémentaire. */
+.account-page {
+  padding: 40px 18px; /* Marges autour du formulaire sur tous les écrans. */
+}
+
+.account-shell {
+  max-width: 360px; /* Largeur maximale de la page Account. */
+  margin: 0 auto; /* Centre le formulaire horizontalement. */
+}
+
+.account-heading {
+  display: flex; /* Place le titre et la fermeture sur une ligne. */
+  align-items: center; /* Centre verticalement. */
+  justify-content: space-between; /* Fermeture à droite. */
+  margin-bottom: 24px; /* Espace avant les champs. */
+}
+
+.account-heading h1 {
+  margin: 0; /* Supprime la marge native du titre. */
+  font-size: 24px; /* Taille du titre Account. */
+}
+
+.account-heading a {
+  text-decoration: none; /* Aucun soulignement sur la fermeture. */
+}
+
+.account-form input {
+  height: 40px; /* Hauteur des champs de profil. */
+  font-size: 14px; /* Taille des valeurs dans les champs. */
+}
+
+.account-form input[readonly] {
+  background: #f4f5f4; /* Identifie visuellement le numéro non modifiable. */
+  color: var(--muted); /* Couleur du numéro en lecture seule. */
+}
+
+.account-save {
+  width: 100%; /* Bouton Save de la largeur du formulaire. */
+  height: 40px; /* Hauteur du bouton. */
+  margin-top: 24px; /* Espace au-dessus de Save, placé en bas. */
+  border: 0; /* Retire la bordure native. */
+  border-radius: 6px; /* Arrondi du bouton. */
+  background: var(--black); /* Couleur du bouton. */
+  color: #fff; /* Couleur du texte. */
+  font: inherit; /* Police du site. */
+  font-size: 14px; /* Taille du texte Save. */
+  cursor: pointer; /* Indique que le bouton est cliquable. */
 }
 
 /* MOBILE : ces réglages s'appliquent si la fenêtre mesure 600px ou moins.
@@ -301,6 +450,14 @@ a {
 
   .welcome-page h1 {
     font-size: 22px; /* Taille du titre Welcome sur mobile. */
+  }
+
+  .home-header {
+    padding: 12px 18px; /* Marges latérales du header sur mobile. */
+  }
+
+  .welcome-page {
+    padding: 18px; /* Alignement du message avec le logo sur mobile. */
   }
 }
 
