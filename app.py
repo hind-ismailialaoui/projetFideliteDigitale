@@ -3,6 +3,9 @@ import base64
 import json
 import re
 import secrets
+import hashlib
+import hmac
+import time
 import unicodedata
 from datetime import timedelta
 from functools import lru_cache
@@ -14,6 +17,7 @@ from dotenv import load_dotenv
 from email_validator import EmailNotValidError, validate_email
 from flask import Flask, abort, jsonify, redirect, render_template, request, session, url_for
 from supabase import ClientOptions, create_client
+from supabase_auth.errors import AuthApiError
 import email_verification
 import account_recovery as recovery
 
@@ -128,15 +132,38 @@ def recovery_email(value):
         raise ValueError("Enter a valid recovery email.") from None
 
 
+def login_rate_limited(phone):
+    now = int(time.time())
+    with email_verification.database(app.config["EMAIL_VERIFICATION_DB"]) as connection:
+        connection.execute("CREATE TABLE IF NOT EXISTS login_limits (bucket TEXT PRIMARY KEY, started INTEGER NOT NULL, attempts INTEGER NOT NULL)")
+        connection.execute("BEGIN IMMEDIATE")
+        connection.execute("DELETE FROM login_limits WHERE started <= ?", (now - 600,))
+        # Limit account enumeration across browser sessions, without storing raw IPs.
+        for kind, value, maximum in (("phone", phone, 5), ("ip", request.remote_addr or "unknown", 20)):
+            bucket = hmac.new(app.secret_key.encode(), (kind + value).encode(), hashlib.sha256).hexdigest()
+            row = connection.execute("SELECT * FROM login_limits WHERE bucket = ?", (bucket,)).fetchone()
+            if row and row["attempts"] >= maximum:
+                return True
+            connection.execute("INSERT OR REPLACE INTO login_limits VALUES (?, ?, ?)",
+                               (bucket, row["started"] if row else now, row["attempts"] + 1 if row else 1))
+    return False
+
+
 def phone_form(register=False):
     template = "register.html" if register else "login.html"
     error = None
     status = 200
+    registration_available = False
+    phone_values = request.form if request.method == "POST" else session.pop("registration_phone", {}) if register else {}
     if request.method == "POST":
+        session.pop("pending_phone", None)
+        session.pop("pending_register", None)
         try:
             phone = normalized_phone(request.form.get("phone", "").strip(),
                                      request.form.get("country", "FR"))
             options = {"should_create_user": register}
+            if not register and login_rate_limited(phone):
+                return render_template(template, error="Too many attempts. Please try again in 10 minutes.", phone_values=phone_values), 429
             if register:
                 code = request.form.get("city_code", "")
                 if not re.fullmatch(r"[0-9A-Z]{5}", code):
@@ -153,13 +180,22 @@ def phone_form(register=False):
             session["pending_phone"] = phone
             session["pending_register"] = register
             return redirect(url_for("verify_code"))
+        except AuthApiError as exc:
+            if not register and exc.code == "otp_disabled":
+                error, status = "No account found with this number.", 400
+                registration_available = True
+                session["registration_phone"] = {"phone": request.form.get("phone", "").strip(),
+                                                  "country": request.form.get("country", "FR")}
+            else:
+                error, status = "Unable to send a code. Please try again later.", 502
         except ValueError as exc:
             error, status = str(exc), 400
         except RuntimeError as exc:
             error, status = str(exc), 503
         except Exception:
             error, status = "Unable to send a code. Please try again later.", 502
-    return render_template(template, error=error), status
+    return render_template(template, error=error, registration_available=registration_available,
+                           phone_values=phone_values), status
 
 
 @app.route("/")

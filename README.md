@@ -17,7 +17,11 @@ Flask secret is for local development and changes when the process restarts.
 ## Authentication
 
 - `/register`: international phone number and city required, recovery email optional.
-- `/login`: sends an SMS OTP only for an existing account.
+- `/login`: sends an SMS OTP only for an existing account. Unknown numbers show a
+  Register link; the next registration form retains the number and country in the
+  signed session, not in the URL. Provider failures remain generic. Since this
+  reveals account existence, attempts are limited to five per number and twenty
+  per source IP in ten minutes, across browser sessions, using hashed identifiers.
 - `/verify-code`: verifies the SMS code, then asks users without a display name
   to choose one at `/choose-name`. Other users go straight to `/home`.
 - `/choose-name`: saves a name (1 to 40 characters) in the authenticated user's

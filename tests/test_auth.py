@@ -3,6 +3,7 @@ import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
+from supabase_auth.errors import AuthApiError
 
 from app import app, normalized_phone
 from verified_email_fake import install_store
@@ -41,6 +42,42 @@ class AuthTests(unittest.TestCase):
     def test_register_only_stores_requested_data(self, auth):
         result = self.post('/register', phone='06 12 34 56 78', country='FR', city_code='75056',
                            recovery_email='recovery@example.com')
+    @patch('app.auth_client')
+    def test_unknown_login_offers_register_and_preserves_country_and_phone(self, auth):
+        auth.return_value.sign_in_with_otp.side_effect = AuthApiError('Signups not allowed for otp', 422, 'otp_disabled')
+        result = self.post('/login', phone='079 123 45 67', country='CH')
+        self.assertEqual(result.status_code, 400)
+        self.assertIn(b'No account found with this number.', result.data)
+        self.assertIn(b'href="/register">Register', result.data)
+        register = self.client.get('/register')
+        self.assertIn(b'value="079 123 45 67"', register.data)
+        self.assertIn(b'value="CH" selected', register.data)
+        self.assertNotIn(b'079 123 45 67', self.client.get('/register').data)
+        with self.client.session_transaction() as session:
+            self.assertNotIn('pending_phone', session)
+
+    @patch('app.auth_client')
+    def test_provider_failure_is_not_reported_as_unknown_account(self, auth):
+        auth.return_value.sign_in_with_otp.side_effect = AuthApiError('private provider details', 500, 'sms_send_failed')
+        result = self.post('/login', phone='0612345678')
+        self.assertEqual(result.status_code, 502)
+        self.assertNotIn(b'No account found', result.data)
+        self.assertNotIn(b'private provider details', result.data)
+        result = self.post('/register', phone='0612345678', city_code='75056')
+        self.assertEqual(result.status_code, 502)
+
+    @patch('app.auth_client')
+    def test_login_attempt_limit_is_shared_across_browser_sessions(self, auth):
+        auth.return_value.sign_in_with_otp.side_effect = AuthApiError('Signups not allowed for otp', 422, 'otp_disabled')
+        for _ in range(5):
+            self.assertEqual(self.post('/login', phone='0612345678').status_code, 400)
+        other = app.test_client()
+        other.get('/login')
+        with other.session_transaction() as session:
+            csrf = session['csrf_token']
+        self.assertEqual(other.post('/login', data={'csrf_token': csrf, 'phone': '0612345678'}).status_code, 429)
+        self.assertEqual(auth.return_value.sign_in_with_otp.call_count, 5)
+
         self.assertEqual(result.location, '/verify-code')
         auth.return_value.sign_in_with_otp.assert_called_once_with({
             'phone': '+33612345678', 'options': {'should_create_user': True,

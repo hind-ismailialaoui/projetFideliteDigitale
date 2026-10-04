@@ -15,7 +15,7 @@
 
       <form class="auth-card" action="/login" method="POST">
         <input type="hidden" name="csrf_token" value="{{ session.csrf_token }}">
-        {% if error %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
+        {% if error %}<p class="form-error" role="alert">{{ error }}{% if registration_available %} <a href="{{ url_for('register') }}">Register</a>{% endif %}</p>{% endif %}
         <div class="field">
           <label for="phone">Phone number</label>
           {% include '_phone_field.html' %}
