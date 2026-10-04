@@ -30,8 +30,11 @@ Flask secret is for local development and changes when the process restarts.
 - `/logout`: removes the local session. Expired Supabase access tokens require login again.
 - `/account`: edits display name, official city and optional recovery email, with
   Save at the bottom. The phone is read-only: changing it requires SMS verification.
-  Settings on Home links to Account above Logout. Saving an email does not verify
-  it: click Verify recovery email and enter the emailed code afterwards.
+  Settings on Home links to Account above Logout. Saving a changed, nonempty email
+  automatically sends its code and opens verification. Verification returns to
+  Account with a green check beside the email; editing the address hides the check.
+  Saving an unchanged email does not send another code; an unverified saved email
+  still has a Verify recovery email button.
 - Country calling codes are selected separately, with France selected by default.
   National numbers are validated with libphonenumber and normalized to E.164.
 - A number already registered is authenticated by SMS on the existing account;
@@ -50,8 +53,9 @@ Flask secret is for local development and changes when the process restarts.
 ### Recovery email verification
 
 Set `SENDGRID_API_KEY` and `EMAIL_FROM` (an approved SendGrid sender) in `.env`.
-In Account, save the recovery email, then click Verify recovery email. SendGrid
-sends a six-digit code; `/account/email-verification` accepts it. Codes expire in
+In Account, Save automatically sends a six-digit SendGrid code when the recovery
+email changes; `/account/email-verification` accepts it. Failed delivery keeps the
+user on verification with a retry button and a saved-profile notice. Codes expire in
 10 minutes, allow five attempts, and cannot be reused. Sending is limited to one
 email per minute and five per hour per authenticated user. Provider acceptance
 does not guarantee inbox delivery; check spam and SendGrid activity if needed.

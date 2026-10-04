@@ -6,6 +6,7 @@
   <title>SOGRA — Account</title>
   <link rel="stylesheet" href="/static/style.css">
   <script src="/static/register.js" defer></script>
+  <script src="/static/account.js" defer></script>
 </head>
 <body>
   <main class="account-page">
@@ -37,13 +38,20 @@
         </div>
         <div class="field">
           <label for="recovery-email">Recovery email (optional)</label>
-          <input id="recovery-email" name="recovery_email" type="email" autocomplete="email" maxlength="254" value="{{ profile.recovery_email }}" aria-describedby="recovery-help">
+          <div class="email-input-row">
+            <input id="recovery-email" name="recovery_email" type="email" autocomplete="email" maxlength="254" value="{{ profile.recovery_email }}" aria-describedby="recovery-help">
+            {% if email_verified %}
+            <span id="email-verified" class="email-verified" role="status" aria-label="Recovery email verified" title="Recovery email verified" data-email="{{ profile.recovery_email }}">
+              <img src="/static/icons/check.svg" width="20" height="20" alt="Recovery email verified">
+            </span>
+            {% endif %}
+          </div>
           <p class="field-help" id="recovery-help">Used only if you lose access to your phone number. Never used for marketing.</p>
           {% if profile.recovery_email and profile.recovery_email == saved_email and not preview %}
           {% if email_verified %}
-          <p class="field-help">Recovery email verified</p>
+          <p id="email-verified-text" class="field-help">Recovery email verified</p>
           {% else %}
-          <button class="account-save" type="submit" form="send-email-code">Verify recovery email</button>
+          <button id="verify-email-button" class="account-save" type="submit" form="send-email-code" data-email="{{ saved_email }}">Verify recovery email</button>
           {% endif %}
           {% endif %}
         </div>

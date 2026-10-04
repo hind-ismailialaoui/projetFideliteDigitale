@@ -393,6 +393,27 @@ a {
   color: var(--muted); /* Couleur du numéro en lecture seule. */
 }
 
+/* Email et coche : le statut reste dans une colonne fixe, sans couvrir le texte. */
+.email-input-row {
+  display: flex; /* Aligne le champ et sa confirmation. */
+  align-items: center; /* Centre la coche verticalement. */
+  gap: 8px; /* Distance entre le champ et la coche. */
+}
+
+.email-input-row input {
+  min-width: 0; /* Permet au champ de rester dans le formulaire sur mobile. */
+  flex: 1; /* Utilise toute la largeur disponible. */
+}
+
+.email-verified {
+  flex: 0 0 20px; /* Largeur fixe de la coche verte. */
+  height: 20px; /* Hauteur fixe de la coche verte. */
+}
+
+.email-verified[hidden] {
+  display: none; /* Cache la coche dès que l'adresse est modifiée. */
+}
+
 .account-save {
   width: 100%; /* Bouton Save de la largeur du formulaire. */
   height: 40px; /* Hauteur du bouton. */

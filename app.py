@@ -314,6 +314,15 @@ def account():
                 raise RuntimeError("Unable to save your account. Please try again.")
             if email != (metadata.get("recovery_email") or None):
                 email_verification.invalidate(app.config["EMAIL_VERIFICATION_DB"], user.id)
+                if email:
+                    # The profile is already saved; delivery failures belong to verification.
+                    try:
+                        email_verification.send_code(app.config["EMAIL_VERIFICATION_DB"], app.secret_key, user.id, email)
+                    except ValueError as exc:
+                        return render_template("verify_email.html", email=email, error=str(exc)), 429
+                    except RuntimeError as exc:
+                        return render_template("verify_email.html", email=email, error="Your account was saved. " + str(exc)), 503
+                    return redirect(url_for("verify_recovery_email"))
             return redirect(url_for("home"))
         except ValueError as exc:
             error, status = str(exc), 400

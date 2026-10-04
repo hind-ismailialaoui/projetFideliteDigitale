@@ -7,11 +7,15 @@ from supabase_auth.errors import AuthApiError
 
 from app import app, normalized_phone
 from verified_email_fake import install_store
+import verified_emails
 
 
 class AuthTests(unittest.TestCase):
     def setUp(self):
         install_store(self)
+        sender = patch('email_verification.send_email')
+        self.email_sender = sender.start()
+        self.addCleanup(sender.stop)
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         app.config['EMAIL_VERIFICATION_DB'] = str(Path(temporary.name) / 'emails.sqlite3')
@@ -38,10 +42,6 @@ class AuthTests(unittest.TestCase):
             'phone': '+33612345678', 'options': {'should_create_user': False},
         })
 
-    @patch('app.auth_client')
-    def test_register_only_stores_requested_data(self, auth):
-        result = self.post('/register', phone='06 12 34 56 78', country='FR', city_code='75056',
-                           recovery_email='recovery@example.com')
     @patch('app.auth_client')
     def test_unknown_login_offers_register_and_preserves_country_and_phone(self, auth):
         auth.return_value.sign_in_with_otp.side_effect = AuthApiError('Signups not allowed for otp', 422, 'otp_disabled')
@@ -78,6 +78,10 @@ class AuthTests(unittest.TestCase):
         self.assertEqual(other.post('/login', data={'csrf_token': csrf, 'phone': '0612345678'}).status_code, 429)
         self.assertEqual(auth.return_value.sign_in_with_otp.call_count, 5)
 
+    @patch('app.auth_client')
+    def test_register_only_stores_requested_data(self, auth):
+        result = self.post('/register', phone='06 12 34 56 78', country='FR', city_code='75056',
+                           recovery_email='recovery@example.com')
         self.assertEqual(result.location, '/verify-code')
         auth.return_value.sign_in_with_otp.assert_called_once_with({
             'phone': '+33612345678', 'options': {'should_create_user': True,
@@ -214,7 +218,7 @@ class AuthTests(unittest.TestCase):
         self.assertIn(b'+33612345678', result.data)
         result = self.post('/account', display_name='Alex Morgan', city_code='69123',
                            city='LYON', recovery_email='recovery@example.com', phone='+41791234567')
-        self.assertEqual(result.location, '/home')
+        self.assertEqual(result.location, '/account/email-verification')
         auth.return_value.update_user.assert_called_once_with({'data': {
             'display_name': 'Alex Morgan', 'city': 'Lyon', 'city_code': '69123',
             'recovery_email': 'recovery@example.com',
@@ -239,6 +243,60 @@ class AuthTests(unittest.TestCase):
         auth.return_value.update_user.assert_called_with({'data': {
             'display_name': 'Morgan', 'city': 'Paris', 'city_code': '75056', 'recovery_email': None,
         }})
+
+    @patch('app.auth_client')
+    def test_changed_email_is_verified_in_one_flow_and_old_proof_removed(self, auth):
+        user = SimpleNamespace(id='user', phone='33612345678', user_metadata={
+            'display_name': 'Alex', 'city': 'Paris', 'city_code': '75056',
+            'recovery_email': 'old@example.com'})
+        auth.return_value.get_user.return_value = SimpleNamespace(user=user)
+        auth.return_value.update_user.return_value = SimpleNamespace(user=user)
+        verified_emails.save('user', 'old@example.com')
+        with self.client.session_transaction() as session:
+            session['access_token'] = 'token'
+            session['refresh_token'] = 'refresh'
+        self.assertIn(b'id="email-verified"', self.client.get('/account').data)
+        result = self.post('/account', display_name='Alex', city_code='75056', recovery_email='new@example.com')
+        self.assertEqual(result.location, '/account/email-verification')
+        self.email_sender.assert_called_once()
+        self.assertEqual(self.email_sender.call_args.args[0], 'new@example.com')
+        self.assertFalse(verified_emails.is_verified('user', 'old@example.com'))
+        user.user_metadata['recovery_email'] = 'new@example.com'
+        self.assertNotIn(b'id="email-verified"', self.client.get('/account').data)
+        code = self.email_sender.call_args.args[1]
+        self.assertEqual(self.post('/account/email-verification', code=code).location, '/account')
+        self.assertIn(b'id="email-verified"', self.client.get('/account').data)
+
+    @patch('app.auth_client')
+    def test_unchanged_email_does_not_send_code_and_removed_email_clears_proof(self, auth):
+        user = SimpleNamespace(id='user', phone='33612345678', user_metadata={
+            'display_name': 'Alex', 'recovery_email': 'recovery@example.com'})
+        auth.return_value.get_user.return_value = SimpleNamespace(user=user)
+        auth.return_value.update_user.return_value = SimpleNamespace(user=user)
+        verified_emails.save('user', 'recovery@example.com')
+        with self.client.session_transaction() as session:
+            session['access_token'] = 'token'
+            session['refresh_token'] = 'refresh'
+        self.assertEqual(self.post('/account', display_name='Alex', city_code='75056',
+                                   recovery_email='recovery@example.com').location, '/home')
+        self.assertTrue(verified_emails.is_verified('user', 'recovery@example.com'))
+        self.assertEqual(self.post('/account', display_name='Alex', city_code='75056', recovery_email='').location, '/home')
+        self.assertFalse(verified_emails.is_verified('user', 'recovery@example.com'))
+        self.email_sender.assert_not_called()
+
+    @patch('app.auth_client')
+    def test_email_delivery_failure_keeps_user_on_verification_with_retry(self, auth):
+        user = SimpleNamespace(id='user', phone='33612345678', user_metadata={'display_name': 'Alex'})
+        auth.return_value.get_user.return_value = SimpleNamespace(user=user)
+        auth.return_value.update_user.return_value = SimpleNamespace(user=user)
+        with self.client.session_transaction() as session:
+            session['access_token'] = 'token'
+            session['refresh_token'] = 'refresh'
+        self.email_sender.side_effect = RuntimeError('Unable to send the email. Please try again later.')
+        result = self.post('/account', display_name='Alex', city_code='75056', recovery_email='new@example.com')
+        self.assertEqual(result.status_code, 503)
+        self.assertIn(b'Your account was saved.', result.data)
+        self.assertIn(b'Resend code', result.data)
 
     def test_account_requires_auth_and_preview_is_development_only(self):
         self.assertEqual(self.client.get('/account').location, '/login')
