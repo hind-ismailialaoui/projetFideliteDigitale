@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SOGRA Pro — Register</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='site.css') }}">
+</head>
+<body class="sogra-access pro-auth pro-registration">
+  <main class="auth-page">
+    <section class="auth-shell">
+      <img class="brand-logo" src="{{ url_for('static', filename='SOGRA.svg') }}" alt="SOGRA logo">
+      <h1>Register for SOGRA Pro</h1>
+      <p class="pro-auth-note">We’ll look up your shop in the French business register.</p>
+      <form class="auth-card" method="post" action="{{ url_for('pro_register') }}">
+        <input type="hidden" name="csrf_token" value="{{ session.csrf_token }}">
+        {% if error %}<p class="form-error" id="pro-registration-error" role="alert">{{ error }}</p>{% endif %}
+        {% if not signed_in %}
+        <div class="field">
+          <label for="phone">Phone number</label>
+          {% set phone_values = values %}
+          {% include '_phone_field.html' %}
+        </div>
+        {% endif %}
+        <div class="field">
+          <label for="pro-email">Professional email</label>
+          <input id="pro-email" name="email" type="email" autocomplete="email" maxlength="254" required
+                 value="{{ values.get('email', '') }}"
+                 aria-describedby="pro-email-help{% if field == 'email' and error %} pro-registration-error{% endif %}"
+                 {% if field == 'email' and error %}aria-invalid="true"{% endif %}>
+          <p id="pro-email-help" class="field-help">This is the contact email for your shop.</p>
+        </div>
+        <div class="field">
+          <label for="siret">SIRET number</label>
+          <input id="siret" name="siret" inputmode="numeric" spellcheck="false" maxlength="32" required
+                 value="{{ profile.siret if profile else values.get('siret', '') }}" {% if profile %}readonly{% endif %}
+                 aria-describedby="pro-siret-help{% if field == 'siret' and error %} pro-registration-error{% endif %}"
+                 {% if field == 'siret' and error %}aria-invalid="true"{% endif %}>
+          <p id="pro-siret-help" class="field-help">The 14-digit number for your establishment.</p>
+        </div>
+        <button type="submit">Continue</button>
+      </form>
+      {% if not signed_in %}
+      <p class="switch-page">Already a member? <a href="{{ url_for('pro_login') }}">Login</a></p>
+      {% endif %}
+      <p class="switch-page"><a href="{{ url_for('pro_dashboard' if signed_in else 'landing') }}">Back to SOGRA</a>{% if contact_email %} · <a href="mailto:{{ contact_email }}">Contact us</a>{% endif %}</p>
+    </section>
+  </main>
+</body>
+</html>

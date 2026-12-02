@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="SOGRA helps small businesses share digital loyalty cards with a QR code.">
+  <title>SOGRA — Loyalty cards for small businesses</title>
+  <link rel="icon" href="{{ url_for('static', filename='SOGRA.svg') }}" type="image/svg+xml">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='site.css') }}">
+</head>
+<body class="sogra-site sogra-landing">
+  <header class="site-header">
+    <div class="site-container site-header-inner">
+      <a class="site-brand" href="{{ url_for('landing') }}" aria-label="SOGRA home">
+        <img src="{{ url_for('static', filename='SOGRA.svg') }}" alt="" width="40" height="40">
+        <span class="landing-brand-name">SOGRA</span>
+      </a>
+      <nav class="site-nav" aria-label="Main navigation">
+        <a href="{{ url_for('pro_dashboard') }}">For businesses</a>
+        <a href="{{ url_for('login') }}">Log in</a>
+        <a class="site-button site-button-small" href="{{ url_for('register') }}">Register</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="site-container landing-content">
+    <section class="site-hero" aria-labelledby="site-title">
+      <h1 id="site-title">Digital loyalty cards for local shops.</h1>
+      <p>Give customers a stamp card they can keep on their phone. Create a card for your shop and share it with a QR code.</p>
+      <div class="site-hero-actions">
+        <a class="site-button" href="{{ url_for('pro_dashboard') }}">Open SOGRA Pro</a>
+        <a class="site-text-link" href="{{ url_for('home') }}">View my cards</a>
+      </div>
+    </section>
+
+    <section class="site-steps" aria-labelledby="site-steps-title">
+      <div>
+        <h2 id="site-steps-title">How it works</h2>
+        <ol>
+          <li>Create a card and set a reward.</li>
+          <li>Put your shop’s QR code on the counter.</li>
+          <li>Customers scan to add your card.</li>
+        </ol>
+      </div>
+      <figure class="landing-card">
+        <figcaption>Example loyalty card</figcaption>
+        <div class="landing-card-title">
+          <strong>Corner Coffee</strong>
+          <span>0 of 8 stamps</span>
+        </div>
+        <div class="landing-card-stamps" aria-hidden="true">
+          {% for _ in range(8) %}<span></span>{% endfor %}
+        </div>
+        <p>A coffee after eight stamps.</p>
+      </figure>
+    </section>
+  </main>
+
+  <footer class="site-container site-footer">
+    <span>SOGRA</span>
+    {% if contact_email %}<a href="mailto:{{ contact_email }}">Contact us</a>{% endif %}
+  </footer>
+</body>
+</html>

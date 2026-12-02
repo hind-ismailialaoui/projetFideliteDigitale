@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SOGRA Pro — {{ 'Loyalty card' if ready or program else 'Register your business' }}</title>
+  <link rel="icon" href="{{ url_for('static', filename='SOGRA.svg') }}" type="image/svg+xml">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='site.css') }}">
+  {% if ready or (preview and program) %}
+  <script type="module" src="{{ url_for('static', filename='pro-card.js') }}"></script>
+  {% endif %}
+</head>
+<body class="sogra-site">
+  <header class="site-header">
+    <div class="site-container site-header-inner">
+      <a class="site-brand" href="{{ url_for('landing') }}">
+        <img src="{{ url_for('static', filename='SOGRA.svg') }}" alt="" width="40" height="40"> SOGRA Pro
+      </a>
+      <nav class="site-nav" aria-label="Pro navigation">
+        <a href="{{ url_for('preview_home' if preview else 'home') }}">My cards</a>
+        {% if not preview %}
+        <form method="post" action="{{ url_for('pro_logout') }}">
+          <input type="hidden" name="csrf_token" value="{{ session.csrf_token }}">
+          <button class="site-text-link" type="submit">Log out</button>
+        </form>
+        {% endif %}
+      </nav>
+    </div>
+  </header>
+
+  {% if ready or (preview and program) %}
+  <main class="site-container pro-card-editor">
+    <header class="pro-editor-heading">
+      <div>
+        <h1>Loyalty card</h1>
+        <p>Set the number of stamps customers collect before they earn a reward.</p>
+      </div>
+      {% if program %}<a class="site-text-link" href="#shop-qr">Shop QR code</a>{% endif %}
+    </header>
+    {% for message in get_flashed_messages() %}<p class="pro-save-status" role="status">{{ message }}</p>{% endfor %}
+
+    <div class="pro-editor-grid">
+      <section class="pro-panel pro-editor-settings" aria-labelledby="pro-settings-title">
+        <h2 id="pro-settings-title">Card settings</h2>
+        <form class="pro-form" id="card-settings" action="{{ url_for('pro_dashboard') }}" method="post">
+          <input type="hidden" name="csrf_token" value="{{ session.csrf_token }}">
+          {% if error %}<p class="form-error" id="pro-form-error" role="alert">{{ error }}</p>{% endif %}
+
+          <div class="pro-field">
+            <label for="business-name">Card title</label>
+            <input id="business-name" name="business_name" maxlength="80" required value="{{ settings.name }}"
+                   {% if field == 'business-name' %}aria-invalid="true" aria-describedby="pro-form-error"{% endif %}>
+          </div>
+
+          <div class="pro-field">
+            <label for="stamp-goal">Number of stamps</label>
+            <div class="pro-stamp-stepper">
+              <button type="button" data-stamp-step="-1" aria-label="Remove one stamp space" {% if settings.stamp_goal == 1 %}disabled{% endif %}>−</button>
+              <input id="stamp-goal" name="stamp_goal" type="number" inputmode="numeric" step="1" min="1" max="{{ max_stamp_goal }}"
+                     value="{{ settings.stamp_goal }}" required aria-describedby="stamp-goal-help{% if field == 'stamp-goal' %} pro-form-error{% endif %}"
+                     {% if field == 'stamp-goal' %}aria-invalid="true"{% endif %}>
+              <button type="button" data-stamp-step="1" aria-label="Add one stamp space" {% if settings.stamp_goal == max_stamp_goal %}disabled{% endif %}>+</button>
+            </div>
+            <p id="stamp-goal-help">Choose between 1 and {{ max_stamp_goal }} spaces.</p>
+          </div>
+
+          <div class="pro-field">
+            <label for="card-reward">Reward <small>Optional</small></label>
+            <input id="card-reward" name="reward" maxlength="80" placeholder="e.g. A free coffee" value="{{ settings.reward }}"
+                   {% if field == 'reward' %}aria-invalid="true" aria-describedby="pro-form-error"{% endif %}>
+          </div>
+
+          {% if preview %}
+          <p class="pro-preview-note">Demo changes reset when you reload the page.</p>
+          {% else %}
+          <button class="site-button" type="submit">{{ 'Save card' if program else 'Create card and QR code' }}</button>
+          {% endif %}
+        </form>
+      </section>
+
+      <section class="pro-wallet-stage" aria-labelledby="pro-wallet-preview-title">
+        <h2 id="pro-wallet-preview-title">Card design preview</h2>
+        <p>Web preview of a new customer’s card.</p>
+        {% set wallet_card = settings %}
+        {% set show_member_qr = true %}
+        {% include '_wallet_card.html' %}
+        {% if wallet_ready and not preview %}
+        <div class="pro-wallet-test">
+          {% if program %}
+          <a class="site-button" href="{{ url_for('pro_wallet_test') }}">Test in Apple Wallet</a>
+          <p>Open the signed test pass on an iPhone. It uses your last saved settings.</p>
+          {% else %}
+          <p>Save your card to download a signed pass for iPhone testing.</p>
+          {% endif %}
+        </div>
+        {% endif %}
+      </section>
+    </div>
+
+    {% if program %}
+    <section class="pro-panel pro-shop-qr" id="shop-qr" aria-labelledby="pro-qr-title">
+      <img class="pro-qr" src="{{ qr_url }}" alt="Loyalty signup QR code for {{ program.name }}" width="96" height="96">
+      <div>
+        <h2 id="pro-qr-title">{{ 'Demo shop QR code' if preview else 'Your shop’s QR code' }}</h2>
+        <p>{{ 'This QR works in the SOGRA card preview.' if preview else 'Print this code for customers to scan and add your card.' }}</p>
+      </div>
+      <a class="site-button" href="{{ download_url }}">Download QR code</a>
+    </section>
+    {% endif %}
+
+    {% if profile %}
+    <details class="pro-business-details">
+      <summary>Business details</summary>
+      <dl class="pro-establishment">
+        <dt>SIRET</dt><dd>{{ profile.siret }}</dd>
+        <dt>Professional email</dt><dd>{{ profile.email }}</dd>
+      </dl>
+    </details>
+    {% endif %}
+  </main>
+  {% else %}
+  <main class="site-container pro-main">
+    <div class="pro-intro">
+      {% if program %}
+      <h1>{{ program.name }}</h1>
+      <p>Print this code and place it where customers can scan it with SOGRA.</p>
+      {% else %}
+      <h1>Register your business.</h1>
+      <p>Confirm your shop’s details to set up your SOGRA Pro space.</p>
+      {% endif %}
+      {% if profile %}
+      <dl class="pro-establishment">
+        <dt>SIRET</dt><dd>{{ profile.siret }}</dd>
+        {% if profile.email %}<dt>Professional email</dt><dd>{{ profile.email }}</dd>{% endif %}
+      </dl>
+      {% endif %}
+    </div>
+
+    <div class="pro-panels">
+      {% if program %}
+      <section class="pro-panel pro-qr-panel" aria-labelledby="pro-qr-title">
+        <h2 id="pro-qr-title">{{ 'Demo QR code' if preview else 'Your shop’s QR code' }}</h2>
+        <img class="pro-qr" src="{{ qr_url }}" alt="Loyalty signup QR code for {{ program.name }}" width="264" height="264">
+        <a class="site-button" href="{{ download_url }}">Download QR code</a>
+      </section>
+      {% endif %}
+      <section class="pro-panel" aria-labelledby="pro-setup-title">
+        <h2 id="pro-setup-title">{{ 'Complete your business details' if program else 'Business registration' }}</h2>
+        <a class="site-button" href="{{ url_for('pro_register') }}">{{ 'Continue registration' if program else 'Register your business' }}</a>
+        {% if preview %}<p><a href="{{ url_for('preview_pro') }}">View demo QR code</a></p>{% endif %}
+      </section>
+    </div>
+  </main>
+  {% endif %}
+</body>
+</html>

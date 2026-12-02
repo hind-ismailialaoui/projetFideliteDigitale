@@ -5,9 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>SOGRA — Register</title>
   <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="{{ url_for('static', filename='site.css') }}">
   <script src="/static/register.js" defer></script>
 </head>
-<body>
+<body class="sogra-access">
   <main class="auth-page">
     <section class="auth-shell">
       <img class="brand-logo" src="/static/SOGRA.svg" alt="SOGRA logo">
@@ -46,6 +47,7 @@
         By continuing, you agree to our
         <a href="#">Terms</a> and <a href="#">Privacy Policy</a>.
       </p>
+      <p class="switch-page"><a href="{{ url_for('landing') }}">Back to SOGRA</a></p>
     </section>
   </main>
 </body>

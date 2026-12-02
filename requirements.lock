@@ -21,6 +21,7 @@ markupsafe==3.0.2
 multidict==6.6.3
 packaging==25.0
 phonenumbers==9.0.16
+pillow==11.3.0
 postgrest==2.31.0
 propcache==0.3.2
 pydantic==2.13.5
@@ -28,6 +29,7 @@ pydantic_core==2.46.5
 pyjwt==2.15.1
 python-dotenv==1.1.1
 realtime==2.31.0
+segno==1.6.6
 sniffio==1.3.1
 storage3==2.31.0
 strenum==0.4.15
@@ -40,7 +42,7 @@ websockets==15.0.1
 werkzeug==3.1.3
 yarl==1.22.0
 zipp==3.23.0
-# Extra dependencies used by HTTP/2 and JWT cryptography.
+# Extra dependencies used by HTTP/2, JWT and Wallet pass signing.
 h2==4.3.0
 hpack==4.1.0
 hyperframe==6.1.0

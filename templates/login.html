@@ -3,19 +3,21 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>SOGRA — Login</title>
+  <title>SOGRA{{ ' Pro' if pro else '' }} — Login</title>
   <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="{{ url_for('static', filename='site.css') }}">
 </head>
-<body>
+<body class="sogra-access{{ ' pro-auth' if pro else '' }}">
   <main class="auth-page">
     <section class="auth-shell">
       <img class="brand-logo" src="/static/SOGRA.svg" alt="SOGRA logo">
 
-      <h1>Login</h1>
+      <h1>{{ 'SOGRA Pro' if pro else 'Login' }}</h1>
+      {% if pro %}<p class="pro-auth-note">Sign in with a code sent to your phone.</p>{% endif %}
 
-      <form class="auth-card" action="/login" method="POST">
+      <form class="auth-card" action="{{ url_for('pro_login' if pro else 'login') }}" method="POST">
         <input type="hidden" name="csrf_token" value="{{ session.csrf_token }}">
-        {% if error %}<p class="form-error" role="alert">{{ error }}{% if registration_available %} <a href="{{ url_for('register') }}">Register</a>{% endif %}</p>{% endif %}
+        {% if error %}<p class="form-error" role="alert">{{ error }}{% if registration_available %} <a href="{{ url_for('pro_register' if pro else 'register') }}">Register</a>{% endif %}</p>{% endif %}
         <div class="field">
           <label for="phone">Phone number</label>
           {% include '_phone_field.html' %}
@@ -28,12 +30,17 @@
         <button type="submit">Send code</button>
       </form>
 
-      <p class="switch-page">New here? <a href="/register">Register</a></p>
+      <p class="switch-page">{% if pro %}New to SOGRA Pro? <a href="{{ url_for('pro_register') }}">Register</a>{% else %}New here? <a href="/register">Register</a>{% endif %}</p>
 
+      {% if pro %}
+      <p class="switch-page"><a href="{{ url_for('landing') }}">Back to SOGRA</a>{% if contact_email %} · <a href="mailto:{{ contact_email }}">Contact us</a>{% endif %}</p>
+      {% else %}
       <p class="legal">
         By continuing, you agree to our
         <a href="#">Terms</a> and <a href="#">Privacy Policy</a>.
       </p>
+      <p class="switch-page"><a href="{{ url_for('landing') }}">Back to SOGRA</a></p>
+      {% endif %}
     </section>
   </main>
 </body>

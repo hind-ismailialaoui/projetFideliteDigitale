@@ -5,6 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>SOGRA — Home</title>
   <link rel="stylesheet" href="/static/style.css">
+  <script defer src="{{ url_for('static', filename='vendor/jsQR-1.4.0.js') }}"></script>
+  <script type="module" src="{{ url_for('static', filename='loyalty.js') }}"></script>
 </head>
 <body>
   <header class="home-header">
@@ -15,7 +17,70 @@
   </header>
   <main class="welcome-page">
     <h1>Welcome, {{ display_name }}</h1>
+
+    <section class="loyalty-cards" aria-labelledby="loyalty-cards-title">
+      <h2 id="loyalty-cards-title">Your loyalty cards</h2>
+      <button class="loyalty-add" id="loyalty-add" type="button" aria-label="Add a loyalty card" aria-haspopup="dialog" aria-controls="loyalty-dialog">
+        <span aria-hidden="true">+</span>
+      </button>
+      <div class="loyalty-empty" id="loyalty-empty" {% if cards %}hidden{% endif %}>
+        <span class="loyalty-card-icon" aria-hidden="true"></span>
+        <p>No loyalty cards yet.</p>
+      </div>
+      <ul class="loyalty-list" id="loyalty-list" {% if not cards %}hidden{% endif %}>
+        {% for card in cards %}
+        <li>
+          <button class="loyalty-card-row" type="button" data-card-id="{{ card.id }}" data-wallet-url="{{ card.wallet_url or '' }}"
+                  data-stamp-goal="{{ card.stamp_goal }}" data-reward="{{ card.reward }}" aria-haspopup="dialog" aria-controls="loyalty-dialog">
+            <span class="loyalty-card-icon" aria-hidden="true"></span>
+            <span class="loyalty-card-name">{{ card.name }}</span>
+          </button>
+        </li>
+        {% endfor %}
+      </ul>
+    </section>
   </main>
+
+  <dialog class="loyalty-dialog" id="loyalty-dialog" aria-labelledby="loyalty-dialog-title"
+          data-scan-url="{{ url_for('preview_loyalty_scan' if preview else 'loyalty_scan') }}">
+    <div class="loyalty-dialog-header">
+      <h2 id="loyalty-dialog-title" tabindex="-1">Scan a QR code</h2>
+      <form method="dialog">
+        <button class="icon-button" type="submit" aria-label="Close">&times;</button>
+      </form>
+    </div>
+    <div id="loyalty-scanner">
+      <input type="hidden" id="loyalty-csrf" value="{{ session.csrf_token }}">
+      <div class="loyalty-camera" aria-hidden="true">
+        <video id="loyalty-video" autoplay muted playsinline></video>
+        <span class="loyalty-scan-frame"></span>
+      </div>
+      <p class="loyalty-scan-status" id="loyalty-scan-status" role="status"></p>
+      <div class="loyalty-scan-actions">
+        <button class="loyalty-text-button" id="loyalty-retry" type="button" hidden>Try camera again</button>
+        <button class="loyalty-text-button" id="loyalty-photo-button" type="button">Use a QR image</button>
+        <input id="loyalty-photo" type="file" accept="image/*" hidden>
+      </div>
+      {% if preview %}
+      <a class="loyalty-demo-link" href="{{ url_for('preview_loyalty_qr') }}" target="_blank" rel="noopener">Open the demo QR code</a>
+      {% endif %}
+    </div>
+    <div id="loyalty-confirmation" hidden>
+      {% include '_wallet_card.html' %}
+      <div class="loyalty-wallet-actions" id="loyalty-wallet-actions" hidden>
+        <a class="loyalty-wallet-action" id="loyalty-wallet-link">Add to Apple Wallet</a>
+      </div>
+    </div>
+  </dialog>
+
+  <template id="loyalty-card-row-template">
+    <li>
+      <button class="loyalty-card-row" type="button" aria-haspopup="dialog" aria-controls="loyalty-dialog">
+        <span class="loyalty-card-icon" aria-hidden="true"></span>
+        <span class="loyalty-card-name"></span>
+      </button>
+    </li>
+  </template>
   <dialog id="settings" class="settings-dialog" aria-labelledby="settings-title">
     <div class="settings-heading">
       <h2 id="settings-title">Settings</h2>

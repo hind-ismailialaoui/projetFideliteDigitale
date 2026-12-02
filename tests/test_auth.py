@@ -18,14 +18,19 @@ class AuthTests(unittest.TestCase):
         self.addCleanup(sender.stop)
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        app.config['EMAIL_VERIFICATION_DB'] = str(Path(temporary.name) / 'emails.sqlite3')
+        config = patch.dict(app.config, {
+            'EMAIL_VERIFICATION_DB': str(Path(temporary.name) / 'emails.sqlite3'),
+            'LOYALTY_DB': str(Path(temporary.name) / 'loyalty.sqlite3'),
+            'TESTING': True,
+        })
+        config.start()
+        self.addCleanup(config.stop)
         directory = patch('app.french_cities', return_value={
             '75056': {'code': '75056', 'nom': 'Paris', 'codesPostaux': ['75001']},
             '69123': {'code': '69123', 'nom': 'Lyon', 'codesPostaux': ['69001']},
         })
         directory.start()
         self.addCleanup(directory.stop)
-        app.config.update(TESTING=True)
         self.client = app.test_client()
         self.client.get('/login')
         with self.client.session_transaction() as session:

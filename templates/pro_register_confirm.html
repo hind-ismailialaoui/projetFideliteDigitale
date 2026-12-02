@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SOGRA Pro — Confirm your business</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='site.css') }}">
+</head>
+<body class="sogra-access pro-auth pro-registration">
+  <main class="auth-page">
+    <section class="auth-shell pro-confirm-shell">
+      <img class="brand-logo" src="{{ url_for('static', filename='SOGRA.svg') }}" alt="SOGRA logo">
+      <h1>Is this your shop?</h1>
+      <p class="pro-auth-note">Check the establishment found in the public register.</p>
+      {% set business = draft.establishment %}
+      <section class="pro-panel pro-confirm-card" aria-labelledby="business-title">
+        <h2 id="business-title">{{ business.trade_name or business.name or 'Registered establishment' }}</h2>
+        <dl class="pro-confirm-details">
+          {% if business.trade_name and business.name and business.trade_name != business.name %}
+          <div><dt>Legal name</dt><dd>{{ business.name }}</dd></div>
+          {% endif %}
+          {% if business.address %}
+          <div><dt>Address</dt><dd>{{ business.address }}</dd></div>
+          {% elif business.city or business.postal_code %}
+          <div><dt>Location</dt><dd>{{ business.postal_code or '' }} {{ business.city }}</dd></div>
+          {% endif %}
+          <div><dt>SIRET</dt><dd>{{ business.siret }}</dd></div>
+          <div><dt>SIREN</dt><dd>{{ business.siren }}</dd></div>
+          <div><dt>Status</dt><dd>Active</dd></div>
+          {% if business.activity %}<div><dt>Activity (NAF)</dt><dd>{{ business.activity }}</dd></div>{% endif %}
+          {% if business.creation_date %}<div><dt>Registered since</dt><dd><time datetime="{{ business.creation_date }}">{{ business.creation_date }}</time></dd></div>{% endif %}
+          {% if business.head_office is not none %}<div><dt>Establishment</dt><dd>{{ 'Head office' if business.head_office else 'Branch' }}</dd></div>{% endif %}
+          <div class="pro-confirm-contact"><dt>Professional email</dt><dd>{{ draft.email }}</dd></div>
+          {% if draft.phone %}<div><dt>Phone number</dt><dd>{{ draft.phone }}</dd></div>{% endif %}
+        </dl>
+        <form class="pro-confirm-actions" action="{{ url_for('pro_register_confirm') }}" method="post">
+          <input type="hidden" name="csrf_token" value="{{ session.csrf_token }}">
+          <input type="hidden" name="draft_id" value="{{ draft.id }}">
+          {% if error %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
+          <button class="site-button" type="submit">{{ 'Confirm business' if signed_in else 'Confirm and send SMS' }}</button>
+          <a class="site-text-link" href="{{ url_for('pro_register') }}">Edit details</a>
+        </form>
+      </section>
+    </section>
+  </main>
+</body>
+</html>

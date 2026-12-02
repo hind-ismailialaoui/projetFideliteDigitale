@@ -16,6 +16,7 @@ Flask secret is for local development and changes when the process restarts.
 
 ## Authentication
 
+- `/` is the public SOGRA site with links to Login, Register and Pro.
 - `/register`: international phone number and city required, recovery email optional.
 - `/login`: sends an SMS OTP only for an existing account. Unknown numbers show a
   Register link; the next registration form retains the number and country in the
@@ -125,6 +126,65 @@ before exposing direct database/storage access or deploying to production, add
 global Supabase session revocation and review RLS. Keep the private SQLite data
 persistent; it contains pending challenges and session revocation state.
 Aggregated merchant statistics are also pending.
+
+## Loyalty cards
+
+On Home, tap **+** to open the rear camera or choose a QR image. A recognized
+SOGRA code adds the card to the signed-in account and opens its confirmation.
+Scanning the same program again opens the existing card. The camera requires
+HTTPS or a local loopback address. Camera frames and photos are decoded in the browser.
+
+- In debug mode, open `/preview/home` and use the demo QR linked inside the
+  scanner. The demo is stored only in the preview's browser session.
+- To create a program and its printable enrollment QR, run
+  `python3 -m flask --app app loyalty-qr bakery "Bakery Rewards" --output bakery-qr.png`.
+  Running it again with the same slug keeps the QR and lets you update the name.
+- Program data and account memberships are stored in `instance/loyalty.sqlite3`.
+  Set `LOYALTY_DB` to change the path and keep the database on persistent private storage.
+
+### SOGRA Pro
+
+Open `/pro` from the public site. On the Pro **Register** form, enter a phone
+number, professional contact email and the shop’s 14-digit French SIRET. Select
+**Continue** to review the establishment found in the register, then confirm to
+receive the SMS. Existing SOGRA users with a signed-in session can register a shop
+with their professional email and SIRET. In **Card settings**, the merchant can
+edit the suggested card title, choose 1–20 stamp spaces and add an optional reward.
+The browser preview updates as they edit. Creating the card generates the
+shop QR, available as a PNG. Saving settings later keeps the enrollment QR and
+customer card identifiers. Cards start with zero stamps.
+
+Each account can set up one program. SOGRA links the program to the verified
+Supabase account ID in the `merchant_programs` table of the loyalty SQLite
+database. The same QR can be downloaded again and scanned by multiple customers.
+SOGRA checks the exact SIRET with the [French business search API](https://recherche-entreprises.api.gouv.fr/docs/)
+and requires an active establishment listed in the public register for new Pro registrations.
+The contact email, SIRET and selected registry details are saved in the private
+`merchant_establishments` table. SMS remains the sign-in method. The lookup checks
+the establishment’s existence and status. The account holder’s relationship to the
+business would need a separate check. Merchants with an existing QR can complete
+their business details from the dashboard and keep using the same QR.
+Set `PRO_CONTACT_EMAIL` to show a public contact link on the site and Pro sign-in.
+In debug mode, `/preview/pro?setup=1` shows the start of Pro setup, and `/preview/pro`
+shows a demo QR that works in `/preview/home`.
+
+### Native Apple Wallet
+
+1. In Apple Developer, [register a Pass Type ID and issue its signing certificate](https://developer.apple.com/help/account/capabilities/create-wallet-identifiers-and-certificates/).
+   Use a [certificate signing request from Keychain Access](https://developer.apple.com/help/account/certificates/create-a-certificate-signing-request/).
+2. Import the downloaded `.cer` on the Mac that created the request. In Keychain
+   Access, export the certificate and matching private key together as a protected
+   `.p12`. Keep the `.p12` out of `static/` and Git. Set `WALLET_PASS_CERTIFICATE`
+   to its local path and `WALLET_PASS_PASSWORD` to the export password in `.env`.
+3. Set `WALLET_WWDR_CERTIFICATE` to the matching Apple intermediate certificate in
+   PEM or DER format. Apple currently lists [WWDR G4 for Pass Type ID](https://developer.apple.com/help/account/certificates/wwdr-intermediate-certificates).
+   Restart SOGRA after updating `.env`.
+
+Save a card in Pro and use **Test in Apple Wallet** to get a signed `.pkpass`
+with a test serial number. Open the pass on your iPhone, or download it on your
+Mac and transfer the file to your iPhone. The native Wallet UI renders the pass.
+Customers can use **Add to Apple Wallet** on their own SOGRA card. SOGRA signs a
+pass for each membership, using the latest saved settings on download.
 
 ## Verification
 

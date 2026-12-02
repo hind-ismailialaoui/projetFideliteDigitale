@@ -3,23 +3,33 @@ import base64
 import json
 import re
 import secrets
+import sqlite3
 import hashlib
 import hmac
 import time
 import unicodedata
 from datetime import timedelta
 from functools import lru_cache
+from io import BytesIO
+from pathlib import Path
+from uuid import UUID
 
+import click
 import httpx
 import phonenumbers
+import segno
 from babel import Locale
+from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from dotenv import load_dotenv
 from email_validator import EmailNotValidError, validate_email
-from flask import Flask, abort, jsonify, redirect, render_template, request, session, url_for
+from flask import Flask, abort, flash, jsonify, redirect, render_template, request, send_file, session, url_for
 from supabase import ClientOptions, create_client
 from supabase_auth.errors import AuthApiError
 import email_verification
 import account_recovery as recovery
+import business_registry
+import loyalty
+import wallet_pass
 
 load_dotenv()
 
@@ -33,6 +43,11 @@ app.config.update(
     PERMANENT_SESSION_LIFETIME=timedelta(hours=1),
     MAX_CONTENT_LENGTH=16 * 1024,
     EMAIL_VERIFICATION_DB=os.environ.get("EMAIL_VERIFICATION_DB") or os.path.join(app.instance_path, "email_verification.sqlite3"),
+    LOYALTY_DB=os.environ.get("LOYALTY_DB") or os.path.join(app.instance_path, "loyalty.sqlite3"),
+    PRO_CONTACT_EMAIL=os.environ.get("PRO_CONTACT_EMAIL", "").strip(),
+    WALLET_PASS_CERTIFICATE=os.environ.get("WALLET_PASS_CERTIFICATE"),
+    WALLET_PASS_PASSWORD=os.environ.get("WALLET_PASS_PASSWORD"),
+    WALLET_WWDR_CERTIFICATE=os.environ.get("WALLET_WWDR_CERTIFICATE"),
 )
 
 
@@ -149,21 +164,27 @@ def login_rate_limited(phone):
     return False
 
 
-def phone_form(register=False):
+def phone_form(register=False, pro=False):
     template = "register.html" if register else "login.html"
     error = None
     status = 200
     registration_available = False
-    phone_values = request.form if request.method == "POST" else session.pop("registration_phone", {}) if register else {}
+    phone_key = "pro_registration_phone" if pro else "registration_phone"
+    phone_values = request.form if request.method == "POST" else session.pop(phone_key, {}) if register else {}
+    form = {"phone_values": phone_values, "pro": pro, "contact_email": app.config["PRO_CONTACT_EMAIL"]}
     if request.method == "POST":
         session.pop("pending_phone", None)
         session.pop("pending_register", None)
+        session.pop("pending_pro", None)
+        session.pop("pending_pro_registration", None)
+        session.pop("pro_registration_draft", None)
         try:
             phone = normalized_phone(request.form.get("phone", "").strip(),
                                      request.form.get("country", "FR"))
             options = {"should_create_user": register}
             if not register and login_rate_limited(phone):
-                return render_template(template, error="Too many attempts. Please try again in 10 minutes.", phone_values=phone_values), 429
+                return render_template(template, error="Too many attempts. Please try again in 10 minutes.",
+                                       **form), 429
             if register:
                 code = request.form.get("city_code", "")
                 if not re.fullmatch(r"[0-9A-Z]{5}", code):
@@ -179,13 +200,15 @@ def phone_form(register=False):
             auth_client().sign_in_with_otp({"phone": phone, "options": options})
             session["pending_phone"] = phone
             session["pending_register"] = register
+            if pro:
+                session["pending_pro"] = True
             return redirect(url_for("verify_code"))
         except AuthApiError as exc:
             if not register and exc.code == "otp_disabled":
                 error, status = "No account found with this number.", 400
                 registration_available = True
-                session["registration_phone"] = {"phone": request.form.get("phone", "").strip(),
-                                                  "country": request.form.get("country", "FR")}
+                session[phone_key] = {"phone": request.form.get("phone", "").strip(),
+                                      "country": request.form.get("country", "FR")}
             else:
                 error, status = "Unable to send a code. Please try again later.", 502
         except ValueError as exc:
@@ -194,11 +217,14 @@ def phone_form(register=False):
             error, status = str(exc), 503
         except Exception:
             error, status = "Unable to send a code. Please try again later.", 502
-    return render_template(template, error=error, registration_available=registration_available,
-                           phone_values=phone_values), status
+    return render_template(template, **form, error=error, registration_available=registration_available), status
 
 
-@app.route("/")
+@app.get("/")
+def landing():
+    return render_template("landing.html", contact_email=app.config["PRO_CONTACT_EMAIL"])
+
+
 @app.route("/home")
 def home():
     user = authenticated_user()
@@ -207,7 +233,161 @@ def home():
     name = user_display_name(user)
     if not name:
         return redirect(url_for("choose_name"))
-    return render_template("home.html", display_name=name)
+    cards = [with_wallet_url(card) for card in loyalty.cards_for(app.config["LOYALTY_DB"], user.id)]
+    return render_template("home.html", display_name=name, cards=cards)
+
+
+@app.route("/pro", methods=["GET", "POST"])
+def pro_dashboard():
+    user = authenticated_user()
+    if not user:
+        return redirect(url_for("pro_login"))
+    path = app.config["LOYALTY_DB"]
+    if registration := session.get("verified_pro_registration"):
+        loyalty.save_merchant_profile(path, user.id, registration["email"], registration["establishment"])
+        session.pop("verified_pro_registration", None)
+    program = loyalty.merchant_program(path, user.id)
+    profile = loyalty.merchant_profile(path, user.id)
+    ready = bool(profile and profile["email"])
+    establishment = profile["establishment"] if profile else None
+    suggested_name = (establishment["trade_name"] or establishment["name"])[:80] if establishment else ""
+    settings = {"name": program["name"] if program else suggested_name,
+                "stamp_goal": program["stamp_goal"] if program else loyalty.DEFAULT_STAMP_GOAL,
+                "reward": program["reward"] if program else ""}
+    page = {"program": program, "profile": profile, "ready": ready, "qr_url": url_for("pro_qr"),
+            "download_url": url_for("pro_qr", download=1), "settings": settings,
+            "max_stamp_goal": loyalty.MAX_STAMP_GOAL, "wallet_ready": wallet_pass.configured(app.config)}
+    if request.method == "GET":
+        return render_template("pro.html", **page)
+    if not ready:
+        return redirect(url_for("pro_register"), code=303)
+    name = request.form.get("business_name", settings["name"]).strip()
+    reward = request.form.get("reward", settings["reward"]).strip()
+    raw_goal = request.form.get("stamp_goal", str(settings["stamp_goal"]))
+    goal = int(raw_goal) if re.fullmatch(r"[0-9]{1,2}", raw_goal) else 0
+    settings.update(name=name[:80], reward=reward[:80])
+    if 1 <= goal <= loyalty.MAX_STAMP_GOAL:
+        settings["stamp_goal"] = goal
+    if not valid_program_name(name):
+        return render_template("pro.html", **page, field="business-name",
+                               error="Enter a card title between 1 and 80 characters."), 400
+    if not 1 <= goal <= loyalty.MAX_STAMP_GOAL:
+        return render_template("pro.html", **page, field="stamp-goal",
+                               error=f"Choose between 1 and {loyalty.MAX_STAMP_GOAL} stamps."), 400
+    if reward and not valid_program_name(reward):
+        return render_template("pro.html", **page, field="reward",
+                               error="Enter a reward of up to 80 characters."), 400
+    loyalty.save_merchant_program(path, user.id, name, goal, reward)
+    flash("Loyalty card saved.")
+    return redirect(url_for("pro_dashboard"), code=303)
+
+
+@app.get("/pro/qr.png")
+def pro_qr():
+    user = authenticated_user()
+    if not user:
+        return redirect(url_for("pro_login"))
+    program = loyalty.merchant_program(app.config["LOYALTY_DB"], user.id)
+    if program is None:
+        abort(404)
+    return qr_response(loyalty.QR_PREFIX + program["code"], "sogra-qr.png")
+
+
+@app.get("/pro/wallet-test.pkpass")
+def pro_wallet_test():
+    user = authenticated_user()
+    if not user:
+        return redirect(url_for("pro_login"))
+    program = loyalty.merchant_program(app.config["LOYALTY_DB"], user.id)
+    if program is None:
+        abort(404)
+    serial = "preview-" + hashlib.sha256(program["code"].encode()).hexdigest()[:32]
+    return wallet_response({**program, "id": serial}, test=True)
+
+
+@app.get("/preview/pro")
+def preview_pro():
+    if not app.debug:
+        abort(404)
+    if request.args.get("setup") == "1":
+        return render_template("pro.html", program=None, preview=True)
+    return render_template("pro.html", program=loyalty.DEMO_CARD, preview=True,
+                           settings=loyalty.DEMO_CARD, max_stamp_goal=loyalty.MAX_STAMP_GOAL,
+                           qr_url=url_for("preview_loyalty_qr"),
+                           download_url=url_for("preview_loyalty_qr", download=1))
+
+
+@app.get("/loyalty/stamps/<int:goal>.png")
+def loyalty_stamp_strip(goal):
+    if not 1 <= goal <= loyalty.MAX_STAMP_GOAL:
+        abort(404)
+    return send_file(BytesIO(wallet_pass.stamp_strip(goal, 2)), mimetype="image/png", max_age=3600)
+
+
+def with_wallet_url(card):
+    card["wallet_url"] = (
+        url_for("loyalty_wallet", card_id=UUID(hex=card["id"])) if wallet_pass.configured(app.config) else None
+    )
+    return card
+
+
+@app.post("/loyalty/scan")
+def loyalty_scan():
+    user = authenticated_user()
+    if not user:
+        return jsonify(error="Your session has expired. Sign in again to add a card."), 401
+    if not user_display_name(user):
+        return jsonify(error="Finish setting up your profile before adding a card."), 403
+    card = loyalty.enroll(app.config["LOYALTY_DB"], user.id, request.form.get("qr", "").strip())
+    if card is None:
+        return jsonify(error="This QR code does not match a SOGRA loyalty program."), 400
+    return jsonify(with_wallet_url(card))
+
+
+@app.get("/loyalty/cards/<uuid:card_id>.pkpass")
+def loyalty_wallet(card_id):
+    user = authenticated_user()
+    if not user:
+        return redirect(url_for("login"))
+    card = loyalty.owned_card(app.config["LOYALTY_DB"], user.id, card_id.hex)
+    if card is None:
+        abort(404)
+    return wallet_response(card)
+
+
+def wallet_response(card, *, test=False):
+    if not wallet_pass.configured(app.config):
+        abort(503, description="Apple Wallet is not configured yet.")
+    try:
+        bundle = wallet_pass.build_pass(card, app.config, test=test)
+    except (OSError, ValueError, InvalidSignature, UnsupportedAlgorithm):
+        app.logger.exception("Unable to build an Apple Wallet pass")
+        abort(503, description="This Apple Wallet pass is temporarily unavailable.")
+    filename = "sogra-wallet-test.pkpass" if test else "sogra.pkpass"
+    response = send_file(bundle, mimetype="application/vnd.apple.pkpass", download_name=filename)
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
+@app.cli.command("loyalty-qr")
+@click.argument("slug")
+@click.argument("name")
+@click.option("--output", type=click.Path(dir_okay=False, path_type=Path), help="QR image filename (PNG).")
+def issue_loyalty_qr(slug, name, output):
+    """Create or rename a loyalty program and print its enrollment QR payload."""
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,59}", slug):
+        raise click.BadParameter("Use up to 60 lowercase letters, numbers or hyphens.", param_hint="slug")
+    name = name.strip()
+    if not valid_program_name(name):
+        raise click.BadParameter("Enter a program name between 1 and 80 characters.", param_hint="name")
+    payload = loyalty.program_qr(app.config["LOYALTY_DB"], slug, name)
+    if output:
+        segno.make(payload, micro=False).save(str(output), kind="png", scale=10)
+    click.echo(payload)
+
+
+def valid_program_name(name):
+    return 1 <= len(name) <= 80 and not any(unicodedata.category(c).startswith("C") for c in name)
 
 
 def authenticated_user():
@@ -270,7 +450,36 @@ def choose_name():
 def preview_home():
     if not app.debug:
         abort(404)
-    return render_template("home.html", display_name="Alex", preview=True)
+    cards = [loyalty.DEMO_CARD] if session.get("loyalty_preview_added") else []
+    return render_template("home.html", display_name="Alex", preview=True, cards=cards)
+
+
+@app.post("/preview/loyalty/scan")
+def preview_loyalty_scan():
+    if not app.debug:
+        abort(404)
+    if request.form.get("qr", "").strip() != loyalty.DEMO_QR:
+        return jsonify(error="Use the demo QR code linked below to try this preview."), 400
+    added = not session.get("loyalty_preview_added")
+    session["loyalty_preview_added"] = True
+    return jsonify({**loyalty.DEMO_CARD, "added": added})
+
+
+@app.get("/preview/loyalty/qr.png")
+def preview_loyalty_qr():
+    if not app.debug:
+        abort(404)
+    return qr_response(loyalty.DEMO_QR, "sogra-demo-qr.png")
+
+
+def qr_response(payload, filename):
+    image = BytesIO()
+    segno.make(payload, micro=False).save(image, kind="png", scale=12)
+    image.seek(0)
+    response = send_file(image, mimetype="image/png", download_name=filename,
+                         as_attachment=request.args.get("download") == "1")
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
 
 
 @app.route("/account", methods=["GET", "POST"])
@@ -407,11 +616,99 @@ def register():
     return phone_form(register=True)
 
 
+@app.route("/pro/login", methods=["GET", "POST"])
+def pro_login():
+    return phone_form(pro=True)
+
+
+@app.route("/pro/register", methods=["GET", "POST"])
+def pro_register():
+    user = authenticated_user()
+    session.setdefault("csrf_token", secrets.token_urlsafe(32))
+    owner = str(user.id) if user else None
+    profile = loyalty.merchant_profile(app.config["LOYALTY_DB"], user.id) if user else None
+    if profile and profile["email"]:
+        return redirect(url_for("pro_dashboard"))
+    draft = session.get("pro_registration_draft") or session.get("pending_pro_registration") or {}
+    values = draft.get("values", {}) if draft.get("owner") == owner else {}
+    error, field, status = None, None, 200
+    if request.method == "POST":
+        session.pop("pro_registration_draft", None)
+        values = {
+            "phone": request.form.get("phone", "").strip()[:30],
+            "country": request.form.get("country", "FR")[:2],
+            "email": request.form.get("email", "").strip()[:254],
+            "siret": request.form.get("siret", "")[:32],
+        }
+        try:
+            field = "phone"
+            phone = None if user else normalized_phone(request.form.get("phone", "").strip(), values["country"])
+            field = "email"
+            email = validate_email(request.form.get("email", "").strip(), check_deliverability=False).normalized
+            field = None
+            if login_rate_limited(phone or f"pro:{owner}"):
+                error, status = "Too many attempts. Please try again in 10 minutes.", 429
+            else:
+                field = "siret"
+                establishment = business_registry.verify_siret(profile["siret"] if profile else request.form.get("siret", ""))
+                values.update(email=email, siret=establishment["siret"])
+                session["pro_registration_draft"] = {
+                    "id": secrets.token_urlsafe(18), "owner": owner, "phone": phone, "email": email,
+                    "establishment": establishment, "values": values,
+                }
+                return redirect(url_for("pro_register_confirm"), code=303)
+        except EmailNotValidError:
+            error, status = "Enter a valid professional email address.", 400
+        except ValueError as exc:
+            error, status = str(exc), 400
+        except RuntimeError as exc:
+            error, status = str(exc), 503
+    return render_template("pro_register.html", signed_in=bool(user), values=values, profile=profile,
+                           error=error, field=field, contact_email=app.config["PRO_CONTACT_EMAIL"]), status, {
+        "Cache-Control": "private, no-store",
+    }
+
+
+@app.route("/pro/register/confirm", methods=["GET", "POST"])
+def pro_register_confirm():
+    draft = session.get("pro_registration_draft")
+    if draft is None:
+        return redirect(url_for("pro_register"))
+    user = authenticated_user()
+    if draft["owner"] != (str(user.id) if user else None):
+        session.pop("pro_registration_draft", None)
+        return redirect(url_for("pro_register"))
+    error, status = None, 200
+    if request.method == "POST":
+        if request.form.get("draft_id") != draft["id"]:
+            return redirect(url_for("pro_register_confirm"), code=303)
+        if user:
+            loyalty.save_merchant_profile(app.config["LOYALTY_DB"], user.id, draft["email"], draft["establishment"])
+            session.pop("pro_registration_draft", None)
+            return redirect(url_for("pro_dashboard"), code=303)
+        try:
+            auth_client().sign_in_with_otp({"phone": draft["phone"], "options": {"should_create_user": True}})
+        except Exception:
+            error, status = "Unable to send a code. Please try again later.", 502
+        else:
+            session.pop("pro_registration_draft", None)
+            session.update(pending_phone=draft["phone"], pending_register=True, pending_pro=True,
+                           pending_pro_registration=draft)
+            return redirect(url_for("verify_code"), code=303)
+    return render_template("pro_register_confirm.html", draft=draft, signed_in=bool(user), error=error), status, {
+        "Cache-Control": "private, no-store",
+    }
+
+
 @app.route("/verify-code", methods=["GET", "POST"])
 def verify_code():
     phone = session.get("pending_phone")
     if not phone:
         return redirect(url_for("login"))
+    pro = bool(session.get("pending_pro"))
+    retry_endpoint = "register" if session.get("pending_register") else "login"
+    if pro:
+        retry_endpoint = "pro_" + retry_endpoint
     error = None
     status = 200
     if request.method == "POST":
@@ -423,17 +720,28 @@ def verify_code():
                 result = auth_client().verify_otp({"phone": phone, "token": code, "type": "sms"})
                 if not result.session or not result.user:
                     raise ValueError("Invalid code")
+                registration = session.get("pending_pro_registration") if pro and session.get("pending_register") else None
                 session.clear()
                 session.permanent = True
                 session["access_token"] = result.session.access_token
                 session["refresh_token"] = result.session.refresh_token
                 session["recovery_version"] = recovery.revoked_at(app.config["EMAIL_VERIFICATION_DB"], result.user.id)
+                if pro:
+                    if registration and registration["phone"] == phone:
+                        profile = {"email": registration["email"], "establishment": registration["establishment"]}
+                        try:
+                            loyalty.save_merchant_profile(app.config["LOYALTY_DB"], result.user.id, **profile)
+                        except (OSError, sqlite3.Error):
+                            app.logger.exception("Unable to save verified Pro registration")
+                            session["verified_pro_registration"] = profile
+                    return redirect(url_for("pro_dashboard"))
                 return redirect(url_for("home" if user_display_name(result.user) else "choose_name"))
             except RuntimeError as exc:
                 error, status = str(exc), 503
             except Exception:
                 error, status = "This code is invalid or expired. Please try again.", 400
-    return render_template("verify_code.html", phone=phone, error=error), status
+    return render_template("verify_code.html", phone=phone, error=error, pro=pro,
+                           retry_endpoint=retry_endpoint), status
 
 
 @app.route("/account-recovery", methods=["GET", "POST"])
@@ -514,6 +822,12 @@ def recovery_complete():
 def logout():
     session.clear()
     return redirect(url_for("login"))
+
+
+@app.post("/pro/logout")
+def pro_logout():
+    session.clear()
+    return redirect(url_for("pro_login"))
 
 
 if __name__ == "__main__":
