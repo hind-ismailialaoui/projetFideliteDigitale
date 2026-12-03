@@ -242,6 +242,7 @@ def home():
 
 
 @app.route("/pro", methods=["GET", "POST"])
+@app.route("/pro/card", methods=["GET", "POST"], endpoint="pro_card")
 def pro_dashboard():
     user = authenticated_user(pro=True)
     if not user:
@@ -253,6 +254,10 @@ def pro_dashboard():
     program = loyalty.merchant_program(path, user.id)
     profile = loyalty.merchant_profile(path, user.id)
     ready = bool(profile and profile["email"])
+    if request.method == "GET" and request.endpoint == "pro_dashboard" and ready and program:
+        return render_template("pro_dashboard.html", program=program, profile=profile), {
+            "Cache-Control": "private, no-store",
+        }
     establishment = profile["establishment"] if profile else None
     suggested_name = (establishment["trade_name"] or establishment["name"])[:80] if establishment else ""
     settings = {"name": program["name"] if program else suggested_name,
@@ -283,7 +288,7 @@ def pro_dashboard():
                                error="Enter a reward of up to 80 characters."), 400
     loyalty.save_merchant_program(path, user.id, name, goal, reward)
     flash("Loyalty card saved.")
-    return redirect(url_for("pro_dashboard"), code=303)
+    return redirect(url_for("pro_card"), code=303)
 
 
 @app.get("/pro/qr.png")
@@ -356,6 +361,7 @@ def pro_rewards():
         stamp["display_time"] = local.strftime("%d %b %Y, %H:%M")
     return render_template(
         "pro_rewards.html", records=records, counts=counts.most_common(), stamps=stamps,
+        profile=loyalty.merchant_profile(path, user.id),
         period=period, selected=selected, first=first, last=end - timedelta(days=1),
     ), {"Cache-Control": "private, no-store"}
 
@@ -740,7 +746,7 @@ def email_form(*, register=False, pro=False, join=None):
     path = app.config["LOYALTY_DB"]
     profile = loyalty.merchant_profile(path, user.id) if user and registering_pro else None
     destination = "pro_dashboard" if pro else "home"
-    if join and user and request.method == "POST":
+    if join and user and request.method in {"GET", "POST"}:
         session["join_code"] = join["code"]
         return redirect(url_for("home"), code=303)
     if user and not join and (not registering_pro or (profile and profile["email"])):

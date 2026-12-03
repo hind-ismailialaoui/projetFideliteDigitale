@@ -66,12 +66,11 @@ a {
   text-align: center; /* Centre les textes, sauf ceux avec une règle spécifique. */
 }
 
-/* Logo SOGRA : modifier width et height ensemble pour conserver un cadre carré. */
+/* Logo SOGRA sur les écrans de connexion et de profil. */
 .brand-logo {
   display: block; /* Place le logo sur sa propre ligne. */
-  width: 54px; /* Largeur du logo. */
-  height: 54px; /* Hauteur du logo. */
-  object-fit: contain; /* Affiche le logo entier sans le déformer. */
+  width: 144px; /* Largeur du logo. */
+  height: auto; /* Conserve les proportions du logo. */
   margin: 0 auto 12px; /* Aucun espace en haut, centrage horizontal, espace sous le logo. */
 }
 
@@ -261,9 +260,8 @@ a {
 }
 
 .home-logo {
-  width: 44px; /* Largeur du logo dans le header. */
-  height: 44px; /* Hauteur du logo dans le header. */
-  object-fit: contain; /* Conserve les proportions du logo. */
+  width: 112px; /* Largeur du logo dans le header. */
+  height: auto; /* Conserve les proportions du logo. */
 }
 
 .icon-button {
@@ -570,9 +568,11 @@ a {
 }
 
 .wallet-card-stamps .stamped::after {
-  content: "✓";
-  font-size: 1.2rem;
-  font-weight: 750;
+  width: 82%;
+  aspect-ratio: 1;
+  background: url("brand/sogra-s-tampon.png") center / contain no-repeat;
+  transform: translate(var(--stamp-x, 0), var(--stamp-y, 0)) rotate(var(--stamp-angle, 0deg));
+  content: "";
 }
 
 .wallet-card-reward {
@@ -810,8 +810,7 @@ a {
   }
 
   .brand-logo {
-    width: 47px; /* Largeur du logo sur mobile. */
-    height: 47px; /* Hauteur du logo sur mobile. */
+    width: 124px; /* Largeur du logo sur mobile. */
     margin-bottom: 11px; /* Espace sous le logo sur mobile. */
   }
 

@@ -128,6 +128,7 @@ class ProTests(unittest.TestCase):
         authenticate.return_value = None
         self.client.get('/')
         self.assertEqual(self.post('/pro', business_name='Bakery').location, '/pro/login')
+        self.assertEqual(self.client.get('/pro/card').location, '/pro/login')
         self.assertEqual(self.client.get('/pro/qr.png').location, '/pro/login')
 
         authenticate.return_value = self.verified_user()
@@ -137,10 +138,19 @@ class ProTests(unittest.TestCase):
         self.assertEqual(self.post('/pro/register', email='ignored@example.org', siret=self.SIRET).location, '/pro')
         self.assertEqual(loyalty.merchant_profile(self.database, 'merchant-1')['email'], self.EMAIL)
         self.assertEqual(self.post('/pro', business_name=' a\tb ').status_code, 400)
-        response = self.post('/pro', business_name=' Maison Canelle ', stamp_goal='8', reward='Free coffee')
+        response = self.post('/pro/card', business_name=' Maison Canelle ', stamp_goal='8', reward='Free coffee')
         self.assertEqual(response.status_code, 303)
-        self.assertIn(b'Maison Canelle', self.client.get('/pro').data)
-        self.assertIn(self.SIRET.encode(), self.client.get('/pro').data)
+        self.assertEqual(response.location, '/pro/card')
+        overview = self.client.get('/pro').data
+        for value in (b'Maison Canelle', self.SIRET.encode(), b'href="/pro/card"',
+                      b'href="/pro/rewards"', b'id="scan-customer"', b'aria-label="Settings"'):
+            self.assertIn(value, overview)
+        self.assertNotIn(b'href="/home"', overview)
+        self.assertNotIn(b'id="card-settings"', overview)
+        editor = self.client.get('/pro/card').data
+        self.assertIn(b'id="card-settings"', editor)
+        self.assertIn(b'id="shop-qr"', editor)
+        self.assertIn(b'Loyalty card saved.', editor)
         registry.assert_called_once_with(self.SIRET)
         first_qr = self.client.get('/pro/qr.png')
         self.assertEqual(first_qr.mimetype, 'image/png')

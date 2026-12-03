@@ -7,6 +7,7 @@ from threading import Barrier, Event
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
+from uuid import UUID
 
 import httpx
 from supabase_auth.errors import AuthApiError
@@ -150,10 +151,35 @@ class AuthTests(unittest.TestCase):
         self.assertEqual(len(cards), 1)
         self.assertIn(f'data-initial-card="{cards[0]["id"]}"'.encode(), home.data)
         self.assertNotIn(b'data-initial-card', self.client.get('/home').data)
-        self.assertIn(b'Add loyalty card', self.client.get(path).data)
-        self.assertEqual(self.post(path).location, '/home')
-        self.assertIn(b'data-initial-card', self.client.get('/home').data)
+        result = self.client.get(path, follow_redirects=True)
+        self.assertEqual(result.status_code, 200)
+        self.assertIn(f'data-initial-card="{cards[0]["id"]}"'.encode(), result.data)
+        self.assertNotIn(b'Add loyalty card', result.data)
         self.assertEqual(len(loyalty.cards_for(self.database, self.user.id)), 1)
+        self.send.assert_called_once()
+
+    def test_signed_in_shop_scan_opens_card_and_creates_it_only_once(self):
+        self.user.user_metadata = {'customer_profile_completed': True}
+        self.post('/login', email=self.EMAIL)
+        self.assertEqual(self.client.get('/auth/confirm?code=login-code').location, '/home')
+        self.send.reset_mock()
+        qr = loyalty.program_qr(self.database, 'bakery', 'My Card')
+        path = '/join/' + qr.removeprefix(loyalty.QR_PREFIX)
+
+        self.client.head(path)
+        self.client.get('/home')
+        self.assertEqual(loyalty.cards_for(self.database, self.user.id), [])
+        first = self.client.get(path, follow_redirects=True)
+        cards = loyalty.cards_for(self.database, self.user.id)
+        self.assertEqual(len(cards), 1)
+        card_id = cards[0]['id']
+        self.assertIn(f'data-initial-card="{card_id}"'.encode(), first.data)
+        qr_url = self.client.get(f'/loyalty/cards/{UUID(card_id)}').json['qr_url']
+        self.assertEqual(self.client.get(qr_url).mimetype, 'image/png')
+        second = self.client.get(path, follow_redirects=True)
+        self.assertIn(f'data-initial-card="{card_id}"'.encode(), second.data)
+        self.assertEqual(loyalty.cards_for(self.database, self.user.id), cards)
+        self.send.assert_not_called()
 
     def test_bad_confirmation_keeps_the_link_to_the_shop(self):
         path = '/join/' + loyalty.program_qr(self.database, 'bakery', 'My Card').removeprefix(loyalty.QR_PREFIX)

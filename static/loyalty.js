@@ -46,7 +46,7 @@ function displayDetails(card) {
   }
   nextCard = card.next_card || null;
   newCycle.hidden = !nextCard;
-  updateWalletCard(walletCard, card.name, card.stamp_goal, rewardSummary.hidden ? card.reward : '', card.stamps);
+  updateWalletCard(walletCard, card.name, card.stamp_goal, rewardSummary.hidden ? card.reward : '', card.stamps, card.id);
   const qrUrl = card.reward_qr_url || card.qr_url;
   if (qrUrl) {
     memberImage.alt = rewardReady ? 'Your reward QR code' : 'Your customer QR code';

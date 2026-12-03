@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>SOGRA — {{ 'Set up your profile' if setup else 'Account' }}</title>
+  {% include '_favicon.html' %}
   <link rel="stylesheet" href="/static/style.css">
   {% if setup %}<link rel="stylesheet" href="/static/site.css">{% endif %}
   <script src="/static/register.js" defer></script>
@@ -12,7 +13,7 @@
   <main class="{{ 'auth-page' if setup else 'account-page' }}">
     <section class="{{ 'auth-shell' if setup else 'account-shell' }}">
       {% if setup %}
-      <img class="brand-logo" src="{{ url_for('static', filename='SOGRA.svg') }}" alt="SOGRA">
+      <img class="brand-logo" src="{{ url_for('static', filename='brand/sogra-nom.png') }}" alt="SOGRA" width="432" height="120">
       <h1>Set up your profile</h1>
       {% else %}
       <div class="account-heading">

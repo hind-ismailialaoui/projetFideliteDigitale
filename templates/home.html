@@ -4,13 +4,14 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>SOGRA — Home</title>
+  {% include '_favicon.html' %}
   <link rel="stylesheet" href="/static/style.css">
   <script defer src="{{ url_for('static', filename='vendor/jsQR-1.4.0.js') }}"></script>
   <script type="module" src="{{ url_for('static', filename='loyalty.js') }}"></script>
 </head>
 <body{% if initial_card %} data-initial-card="{{ initial_card }}"{% endif %}>
   <header class="home-header">
-    <img class="home-logo" src="/static/SOGRA.svg" alt="SOGRA logo">
+    <img class="home-logo" src="{{ url_for('static', filename='brand/sogra-nom.png') }}" alt="SOGRA" width="432" height="120">
     <button class="icon-button" type="button" aria-label="Settings" title="Settings" onclick="document.getElementById('settings').showModal()">
       <img src="/static/icons/settings.svg" alt="" width="22" height="22">
     </button>

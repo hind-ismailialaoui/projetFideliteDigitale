@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SOGRA Pro — Overview</title>
+  {% include '_favicon.html' %}
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='site.css') }}">
+  <script defer src="{{ url_for('static', filename='vendor/jsQR-1.4.0.js') }}"></script>
+  <script type="module" src="{{ url_for('static', filename='pro-stamps.js') }}"></script>
+</head>
+<body class="sogra-site sogra-pro">
+  {% include '_pro_header.html' %}
+  <main class="site-container pro-overview" aria-label="Pro dashboard">
+    <button class="pro-scan" id="scan-customer" type="button" aria-haspopup="dialog" aria-controls="stamp-dialog">
+      <span class="pro-scan-icon" aria-hidden="true"><span></span></span>
+      <strong>Scan</strong>
+      <span>Customer card or reward</span>
+    </button>
+    <a class="pro-overview-link pro-overview-card" href="{{ url_for('pro_card') }}">
+      <div>
+        <strong>My card</strong>
+        <span>{{ program.name }}</span>
+      </div>
+      <span class="pro-overview-arrow" aria-hidden="true">→</span>
+    </a>
+    <a class="pro-overview-link pro-overview-insights" href="{{ url_for('pro_rewards') }}">
+      <div>
+        <strong>Insights</strong>
+        <span>Stamps and rewards</span>
+      </div>
+      <span class="pro-overview-arrow" aria-hidden="true">→</span>
+    </a>
+  </main>
+  <dialog class="loyalty-dialog" id="stamp-dialog" aria-labelledby="stamp-dialog-title"
+          data-scan-url="{{ url_for('pro_stamp') }}" data-scan-working="Checking the QR code…">
+    <div class="loyalty-dialog-header">
+      <h2 id="stamp-dialog-title" tabindex="-1">Scan a card or reward</h2>
+      <form method="dialog">
+        <button class="icon-button" type="submit" aria-label="Close">&times;</button>
+      </form>
+    </div>
+    {% include '_qr_scanner.html' %}
+    <div class="pro-stamp-result" hidden>
+      <p data-stamp-result role="status"></p>
+      <button class="site-button" data-scan-next type="button">Scan another card</button>
+    </div>
+  </dialog>
+</body>
+</html>

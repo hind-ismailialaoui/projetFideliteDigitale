@@ -3,53 +3,34 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>SOGRA Pro — {{ 'Loyalty card' if ready or program else 'Register your business' }}</title>
-  <link rel="icon" href="{{ url_for('static', filename='SOGRA.svg') }}" type="image/svg+xml">
+  <title>SOGRA Pro — {{ 'My card' if ready or program else 'Register your business' }}</title>
+  {% include '_favicon.html' %}
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='site.css') }}">
   {% if ready or (preview and program) %}
   <script type="module" src="{{ url_for('static', filename='pro-card.js') }}"></script>
   {% endif %}
-  {% if ready and program and not preview %}
-  <script defer src="{{ url_for('static', filename='vendor/jsQR-1.4.0.js') }}"></script>
-  <script type="module" src="{{ url_for('static', filename='pro-stamps.js') }}"></script>
-  {% endif %}
 </head>
 <body class="sogra-site sogra-pro">
-  <header class="site-header">
-    <div class="site-container site-header-inner">
-      <a class="site-brand" href="{{ url_for('preview_pro' if preview else 'pro_dashboard') }}">
-        <img src="{{ url_for('static', filename='SOGRA.svg') }}" alt="" width="40" height="40"> SOGRA Pro
-      </a>
-      <nav class="site-nav" aria-label="Pro navigation">
-        {% if not preview %}
-        {% if program %}<a href="{{ url_for('pro_rewards') }}">Rewards</a>{% endif %}
-        <form method="post" action="{{ url_for('pro_logout') }}">
-          <input type="hidden" name="csrf_token" value="{{ session.csrf_token }}">
-          <button class="site-text-link" type="submit">Log out</button>
-        </form>
-        {% endif %}
-      </nav>
-    </div>
-  </header>
+  {% include '_pro_header.html' %}
 
   {% if ready or (preview and program) %}
   <main class="site-container pro-card-editor">
+    {% if program and not preview %}
+    <a class="pro-back" href="{{ url_for('pro_dashboard') }}">← Pro home</a>
+    {% endif %}
     <header class="pro-editor-heading">
       <div>
-        <h1>Loyalty card</h1>
+        <h1>{{ 'My card' if program else 'Create your loyalty card' }}</h1>
         <p>Set the number of stamps customers collect before they earn a reward.</p>
       </div>
-      {% if program and not preview %}
-      <button class="site-button" id="scan-customer" type="button" aria-haspopup="dialog" aria-controls="stamp-dialog">Scan customer card</button>
-      {% endif %}
     </header>
     {% for message in get_flashed_messages() %}<p class="pro-save-status" role="status">{{ message }}</p>{% endfor %}
 
     <div class="pro-editor-grid">
-      <section class="pro-panel pro-editor-settings" aria-labelledby="pro-settings-title">
-        <h2 id="pro-settings-title">Card settings</h2>
-        <form class="pro-form" id="card-settings" action="{{ url_for('pro_dashboard') }}" method="post">
+      <section class="pro-panel pro-editor-settings" aria-labelledby="pro-card-settings-title">
+        <h2 id="pro-card-settings-title">Card settings</h2>
+        <form class="pro-form" id="card-settings" action="{{ url_for('pro_card') }}" method="post">
           <input type="hidden" name="csrf_token" value="{{ session.csrf_token }}">
           {% if error %}<p class="form-error" id="pro-form-error" role="alert">{{ error }}</p>{% endif %}
 
@@ -86,7 +67,14 @@
       </section>
 
       <section class="pro-wallet-stage" aria-labelledby="pro-wallet-preview-title">
-        <h2 id="pro-wallet-preview-title">Card design preview</h2>
+        <div class="pro-preview-heading">
+          <h2 id="pro-wallet-preview-title">Card design preview</h2>
+          <select id="card-preview-state" aria-label="Preview stamp progress">
+            <option value="empty">Empty card</option>
+            <option value="progress" selected>In progress</option>
+            <option value="complete">Reward ready</option>
+          </select>
+        </div>
         {% set wallet_card = settings %}
         {% include '_wallet_card.html' %}
         {% if wallet_ready and not preview %}
@@ -113,32 +101,7 @@
     </section>
     {% endif %}
 
-    {% if profile %}
-    <details class="pro-business-details">
-      <summary>Business details</summary>
-      <dl class="pro-establishment">
-        <dt>SIRET</dt><dd>{{ profile.siret }}</dd>
-        <dt>Professional email</dt><dd>{{ profile.email }}</dd>
-      </dl>
-    </details>
-    {% endif %}
   </main>
-  {% if program and not preview %}
-  <dialog class="loyalty-dialog" id="stamp-dialog" aria-labelledby="stamp-dialog-title"
-          data-scan-url="{{ url_for('pro_stamp') }}" data-scan-working="Checking the QR code…">
-    <div class="loyalty-dialog-header">
-      <h2 id="stamp-dialog-title" tabindex="-1">Scan a card or reward</h2>
-      <form method="dialog">
-        <button class="icon-button" type="submit" aria-label="Close">&times;</button>
-      </form>
-    </div>
-    {% include '_qr_scanner.html' %}
-    <div class="pro-stamp-result" hidden>
-      <p data-stamp-result role="status"></p>
-      <button class="site-button" data-scan-next type="button">Scan another card</button>
-    </div>
-  </dialog>
-  {% endif %}
   {% else %}
   <main class="site-container pro-main">
     <div class="pro-intro">

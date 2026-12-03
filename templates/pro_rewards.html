@@ -3,24 +3,18 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>SOGRA Pro — Rewards</title>
-  <link rel="icon" href="{{ url_for('static', filename='SOGRA.svg') }}" type="image/svg+xml">
+  <title>SOGRA Pro — Insights</title>
+  {% include '_favicon.html' %}
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='site.css') }}">
 </head>
 <body class="sogra-site sogra-pro">
-  <header class="site-header">
-    <div class="site-container site-header-inner">
-      <a class="site-brand" href="{{ url_for('pro_dashboard') }}">
-        <img src="{{ url_for('static', filename='SOGRA.svg') }}" alt="" width="40" height="40"> SOGRA Pro
-      </a>
-      <a href="{{ url_for('pro_dashboard') }}">Loyalty card</a>
-    </div>
-  </header>
+  {% include '_pro_header.html' %}
   <main class="site-container pro-card-editor">
+    <a class="pro-back" href="{{ url_for('pro_dashboard') }}">← Pro home</a>
     <header class="pro-editor-heading">
       <div>
-        <h1>Rewards given</h1>
+        <h1>Insights</h1>
         <p>{{ first.strftime('%d %b %Y') }} – {{ last.strftime('%d %b %Y') }}</p>
       </div>
     </header>

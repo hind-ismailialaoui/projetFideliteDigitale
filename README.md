@@ -69,9 +69,10 @@ the team, configure an SMTP provider in Supabase.
 
 On Home, tap **+** to open the rear camera or choose a QR image. A recognized
 SOGRA code adds the card to the signed-in account and opens its confirmation.
-The printable shop QR opens the shop's `/join/<code>` link from the phone's
-Camera app. A new customer can request a sign-in link on that page. After
-sign-in and first-time profile setup, their card opens automatically.
+The printable shop QR opens the shop's loyalty card from the phone's Camera
+app when the customer is signed in. If this is their first visit to the shop,
+SOGRA creates their card and opens it. A signed-out customer can request an
+email link to sign in and complete their first-time profile before the card opens.
 Previously printed SOGRA codes still work in the in-app scanner.
 Scanning the same program again opens the existing card. Each card includes
 a customer QR and displays the saved stamp count. While a card is open, it
@@ -97,24 +98,24 @@ professional email and the shop’s 14-digit French SIRET. SOGRA looks up the
 establishment before sending the link and shows the details it found. Open the
 link to go directly to the Pro dashboard. If you already have an active SOGRA
 session, you can register the shop with your verified email and SIRET.
-Returning merchants only enter their email on the Pro **Login** form. In **Card settings**, the merchant can
+Returning merchants only enter their email on the Pro **Login** form. Under **My card**, the merchant can
 edit the suggested card title, choose 1–20 stamp spaces and add an optional reward.
 The browser preview updates as they edit. Creating the card generates the
 shop QR, available as a PNG. Saving settings later keeps the enrollment QR and
 customer card identifiers. Cards start with zero stamps.
 
-After saving the card, tap **Scan customer card** in Pro and scan the QR
+After saving the card, tap **Scan** on the Pro dashboard and scan the QR
 shown on the customer's card. Each scan adds one stamp to a card in that
 merchant's program. Repeating the same request counts once, and the card
 stops accepting stamps when it reaches the target. Scan the reward QR from
-the same button when handing over the reward. **Rewards** in the Pro menu
+the same button when handing over the reward. **Insights** on the Pro dashboard
 shows each recorded redemption and totals by reward for a selected week or
 month, using Paris time. Repeating a reward scan shows the existing record.
 
 The earned reward is saved in `loyalty_rewards`. The time recorded in
 `loyalty_cards.archived_at` marks its redemption. Previously completed test
 cards keep their stamps and can now claim a reward. New stamps are dated in
-`loyalty_stamps.stamped_at` in UTC. The **Rewards** page shows dated stamps
+`loyalty_stamps.stamped_at` in UTC. The **Insights** page shows dated stamps
 for the selected period in Paris time. Older stamps retain an unknown date.
 
 Each account can set up one program. SOGRA links the program to the verified

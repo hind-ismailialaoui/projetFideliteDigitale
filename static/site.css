@@ -24,7 +24,7 @@
 
 .site-brand {
   min-height: 2.75rem;
-  gap: 0.6rem;
+  gap: 0.3rem;
   font-size: 1.02rem;
   font-weight: 800;
   text-decoration: none;
@@ -32,7 +32,34 @@
 }
 
 .site-brand img {
-  object-fit: contain;
+  width: 6rem;
+  height: auto;
+}
+
+.pro-badge {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  box-sizing: border-box;
+  width: 2.85em;
+  height: 1.6em;
+  border: 2px solid currentColor;
+  border-radius: 50%;
+  font-size: 0.9rem;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.auth-pro-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin-bottom: 0.75rem;
+  text-decoration: none;
+}
+
+.auth-pro-brand .brand-logo {
+  margin: 0;
 }
 
 .site-nav {
@@ -123,11 +150,6 @@
 .sogra-landing .site-header-inner,
 .sogra-landing .site-footer {
   width: min(100% - 3rem, 86rem);
-}
-
-.sogra-landing .site-brand {
-  font-weight: 750;
-  letter-spacing: -0.035em;
 }
 
 .sogra-landing .site-nav a {
@@ -398,6 +420,195 @@
   line-height: 1.5;
 }
 
+.pro-header {
+  border-bottom: 0;
+  background: var(--site-ink);
+  color: var(--site-white);
+}
+
+.pro-header .site-brand img,
+.pro-settings-toggle img {
+  filter: brightness(0) invert(1);
+}
+
+.pro-settings-toggle {
+  color: inherit;
+}
+
+.pro-settings-toggle:hover {
+  background: #373737;
+}
+
+.pro-header :focus-visible,
+.sogra-pro .pro-scan:focus-visible {
+  outline-color: var(--site-white);
+  outline-offset: -4px;
+}
+
+.pro-settings-dialog .pro-establishment {
+  margin: 0.75rem 0 1.15rem;
+}
+
+.pro-overview {
+  display: grid;
+  grid-template-areas:
+    "scan scan"
+    "card insights";
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: clamp(1.75rem, 3vw, 2.25rem) 1.5rem;
+  max-width: 48rem;
+  padding-bottom: 3rem;
+}
+
+.pro-scan {
+  position: relative;
+  grid-area: scan;
+  justify-self: center;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 0.4rem;
+  width: clamp(12rem, 24vw, 16rem);
+  min-height: 10.25rem;
+  padding: 0.65rem 1rem 1.35rem;
+  border: 0;
+  border-radius: 0 0 42% 42% / 0 0 56% 56%;
+  background: var(--site-ink);
+  color: var(--site-white);
+  font: inherit;
+  cursor: pointer;
+}
+
+.pro-scan::before,
+.pro-scan::after {
+  position: absolute;
+  top: 0;
+  width: 1.4rem;
+  height: 1.4rem;
+  content: "";
+  pointer-events: none;
+}
+
+.pro-scan::before {
+  right: 100%;
+  background: radial-gradient(circle at left bottom, transparent 68%, var(--site-ink) 72%);
+}
+
+.pro-scan::after {
+  left: 100%;
+  background: radial-gradient(circle at right bottom, transparent 68%, var(--site-ink) 72%);
+}
+
+.pro-scan-icon {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 2.45rem;
+  aspect-ratio: 1;
+  margin-bottom: 0.25rem;
+  border: 2px solid currentColor;
+  border-radius: 0.58rem;
+}
+
+.pro-scan-icon::before,
+.pro-scan-icon::after {
+  position: absolute;
+  inset: -2px 24%;
+  background: var(--site-ink);
+  content: "";
+}
+
+.pro-scan-icon::after {
+  inset: 24% -2px;
+}
+
+.pro-scan-icon span {
+  z-index: 1;
+  width: 1.15rem;
+  height: 2px;
+  border-radius: 2px;
+  background: currentColor;
+}
+
+.pro-scan strong {
+  font-size: 1.35rem;
+  line-height: 1.12;
+}
+
+.pro-scan > span:last-child {
+  color: #d3d3d3;
+  font-size: 0.78rem;
+}
+
+.pro-scan:hover strong {
+  text-decoration: underline;
+}
+
+.pro-overview-card {
+  grid-area: card;
+}
+
+.pro-overview-insights {
+  grid-area: insights;
+}
+
+.pro-overview-link {
+  display: flex;
+  align-self: stretch;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-width: 0;
+  min-height: 7.25rem;
+  padding: 0.8rem clamp(0.9rem, 2.6vw, 1.4rem);
+  border: 1px solid var(--site-line);
+  border-radius: 0.85rem;
+  color: var(--site-ink);
+  text-decoration: none;
+}
+
+.pro-overview-link div {
+  display: grid;
+  gap: 0.3rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.pro-overview-link strong {
+  font-size: clamp(1.2rem, 2vw, 1.45rem);
+  letter-spacing: -0.02em;
+}
+
+.pro-overview-link div span {
+  color: var(--site-muted);
+  font-size: 0.85rem;
+}
+
+.pro-overview-arrow {
+  flex: none;
+  font-size: 1.2rem;
+}
+
+.pro-overview-link:hover {
+  border-color: var(--site-ink);
+  background: #f7f7f7;
+}
+
+.pro-back {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.5rem;
+  margin-bottom: 0.65rem;
+  color: var(--site-muted);
+  font-size: 0.875rem;
+  text-decoration: none;
+}
+
+.pro-back:hover {
+  text-decoration: underline;
+}
+
 .pro-card-editor {
   max-width: 62rem;
   padding-block: clamp(1.75rem, 5vw, 3.75rem) 3.5rem;
@@ -529,6 +740,25 @@
   margin: 1.25rem auto 0;
 }
 
+.pro-preview-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.pro-preview-heading select {
+  min-height: 2.75rem;
+  padding: 0.45rem 0.6rem;
+  border: 1px solid #ccc;
+  border-radius: 0.55rem;
+  background: white;
+  color: inherit;
+  font: inherit;
+  font-size: 0.875rem;
+}
+
 .pro-stamp-result p {
   margin: 0 0 1.1rem;
   color: var(--site-muted);
@@ -625,21 +855,6 @@
   justify-self: start;
 }
 
-.pro-business-details {
-  margin-top: 1.25rem;
-  color: var(--site-muted);
-  font-size: 0.9rem;
-}
-
-.pro-business-details summary {
-  width: fit-content;
-  cursor: pointer;
-}
-
-.pro-business-details .pro-establishment {
-  margin-top: 0.7rem;
-}
-
 .auth-note {
   margin: 0 auto 1.2rem;
   color: var(--site-muted);
@@ -722,6 +937,22 @@
 }
 
 @media (max-width: 760px) {
+  .pro-overview {
+    grid-template-areas: "scan" "card" "insights";
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.8rem;
+    max-width: 26rem;
+  }
+
+  .pro-scan {
+    width: min(100% - 3rem, 13rem);
+    margin-bottom: 1.65rem;
+  }
+
+  .pro-overview-link {
+    min-height: 4.75rem;
+  }
+
   .pro-main,
   .pro-editor-grid {
     grid-template-columns: 1fr;
@@ -763,8 +994,7 @@
   }
 
   .site-brand img {
-    width: 1.85rem;
-    height: 1.85rem;
+    width: 4.65rem;
   }
 
   .site-nav {
@@ -795,7 +1025,16 @@
 }
 
 @media (max-width: 355px) {
-  .landing-brand-name {
-    display: none;
+  .sogra-landing .site-header-inner {
+    width: calc(100% - 1.5rem);
+    gap: 0.35rem;
+  }
+
+  .sogra-landing .site-brand img {
+    width: 4.25rem;
+  }
+
+  .sogra-landing .site-nav {
+    gap: 0.4rem;
   }
 }

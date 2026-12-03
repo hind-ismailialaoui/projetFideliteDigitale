@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="SOGRA helps small businesses share digital loyalty cards with a QR code.">
   <title>SOGRA — Loyalty cards for small businesses</title>
-  <link rel="icon" href="{{ url_for('static', filename='SOGRA.svg') }}" type="image/svg+xml">
+  {% include '_favicon.html' %}
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='site.css') }}">
 </head>
@@ -13,8 +13,7 @@
   <header class="site-header">
     <div class="site-container site-header-inner">
       <a class="site-brand" href="{{ url_for('landing') }}" aria-label="SOGRA home">
-        <img src="{{ url_for('static', filename='SOGRA.svg') }}" alt="" width="40" height="40">
-        <span class="landing-brand-name">SOGRA</span>
+        <img src="{{ url_for('static', filename='brand/sogra-nom.png') }}" alt="" width="432" height="120">
       </a>
       <nav class="site-nav" aria-label="Main navigation">
         <a href="{{ url_for('pro_dashboard') }}">For businesses</a>
