@@ -3,16 +3,63 @@ import re
 import secrets
 import sqlite3
 from contextlib import closing, contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
 
 QR_PREFIX = "sogra:loyalty:"
+PROGRAM_CODE_PATTERN = r"[A-Za-z0-9_-]{24}"
+MEMBER_QR_PREFIX = "sogra:member:"
+REWARD_QR_PREFIX = "sogra:reward:"
 DEMO_QR = QR_PREFIX + "demo"
 DEFAULT_STAMP_GOAL = 10
 MAX_STAMP_GOAL = 20
-DEMO_CARD = {"id": "demo", "name": "SOGRA Demo", "wallet_url": None,
+DEMO_CARD = {"id": "demo", "name": "SOGRA Demo", "wallet_url": None, "stamps": 0,
              "stamp_goal": DEFAULT_STAMP_GOAL, "reward": "A free coffee"}
+CARD_FIELDS = """card.id, card.archived_at, prize.code AS reward_code,
+    coalesce(prize.card_name, program.name) AS name,
+    coalesce(prize.stamp_goal, program.stamp_goal) AS stamp_goal,
+    coalesce(prize.reward, program.reward) AS reward,
+    coalesce(prize.stamp_goal, min(program.stamp_goal, (
+        SELECT count(*) FROM loyalty_stamps AS stamp WHERE stamp.card_id = card.id
+    ))) AS stamps"""
+CARD_TABLES = """
+    FROM loyalty_cards AS card
+    JOIN loyalty_programs AS program ON program.slug = card.program_slug
+    LEFT JOIN loyalty_rewards AS prize ON prize.card_id = card.id
+"""
+CARDS_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS loyalty_cards (
+        id TEXT PRIMARY KEY, user_id TEXT NOT NULL,
+        program_slug TEXT NOT NULL REFERENCES loyalty_programs (slug),
+        archived_at TEXT
+    )
+"""
+STAMPS_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS loyalty_stamps (
+        card_id TEXT NOT NULL REFERENCES loyalty_cards (id),
+        scan_id TEXT NOT NULL,
+        stamped_at TEXT,
+        PRIMARY KEY (card_id, scan_id)
+    )
+"""
+REWARDS_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS loyalty_rewards (
+        card_id TEXT PRIMARY KEY REFERENCES loyalty_cards (id),
+        code TEXT NOT NULL UNIQUE,
+        card_name TEXT NOT NULL,
+        reward TEXT NOT NULL,
+        stamp_goal INTEGER NOT NULL,
+        earned_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%S+00:00', 'now'))
+    )
+"""
+CARD_INDEXES = (
+    """CREATE UNIQUE INDEX IF NOT EXISTS one_active_card_per_program
+       ON loyalty_cards (user_id, program_slug) WHERE archived_at IS NULL""",
+    """CREATE INDEX IF NOT EXISTS archived_cards_by_program
+       ON loyalty_cards (program_slug, archived_at) WHERE archived_at IS NOT NULL""",
+)
 MERCHANT_ESTABLISHMENTS_SCHEMA = """
     CREATE TABLE IF NOT EXISTS merchant_establishments (
         owner_user_id TEXT PRIMARY KEY,
@@ -35,15 +82,12 @@ def database(path):
                 stamp_goal INTEGER NOT NULL DEFAULT {DEFAULT_STAMP_GOAL} CHECK (stamp_goal BETWEEN 1 AND {MAX_STAMP_GOAL}),
                 reward TEXT NOT NULL DEFAULT ''
             );
-            CREATE TABLE IF NOT EXISTS loyalty_cards (
-                id TEXT PRIMARY KEY, user_id TEXT NOT NULL,
-                program_slug TEXT NOT NULL REFERENCES loyalty_programs (slug),
-                UNIQUE (user_id, program_slug)
-            );
+            {CARDS_SCHEMA};
             CREATE TABLE IF NOT EXISTS merchant_programs (
                 owner_user_id TEXT PRIMARY KEY,
                 program_slug TEXT NOT NULL UNIQUE REFERENCES loyalty_programs (slug)
             );
+            {STAMPS_SCHEMA};
         """ + MERCHANT_ESTABLISHMENTS_SCHEMA)
         if "reward" not in {row["name"] for row in connection.execute("PRAGMA table_info(loyalty_programs)")}:
             with connection:
@@ -59,8 +103,44 @@ def database(path):
         columns = {row["name"] for row in connection.execute("PRAGMA table_info(merchant_establishments)")}
         if "registry_details" not in columns:
             migrate_merchant_establishments(connection)
+        if "archived_at" not in {row["name"] for row in connection.execute("PRAGMA table_info(loyalty_cards)")}:
+            migrate_card_cycles(connection)
+        if "stamped_at" not in {row["name"] for row in connection.execute("PRAGMA table_info(loyalty_stamps)")}:
+            with connection:
+                connection.execute("BEGIN IMMEDIATE")
+                if "stamped_at" not in {row["name"] for row in connection.execute("PRAGMA table_info(loyalty_stamps)")}:
+                    connection.execute("ALTER TABLE loyalty_stamps ADD COLUMN stamped_at TEXT")
+        connection.execute(REWARDS_SCHEMA)
+        for index in CARD_INDEXES:
+            connection.execute(index)
         with connection:
             yield connection
+
+
+def migrate_card_cycles(connection):
+    with connection:
+        connection.execute("BEGIN IMMEDIATE")
+        if "archived_at" in {row["name"] for row in connection.execute("PRAGMA table_info(loyalty_cards)")}:
+            return
+        # Preserve card IDs and every recorded stamp while replacing the old unique constraint.
+        connection.execute("ALTER TABLE loyalty_stamps RENAME TO old_loyalty_stamps")
+        connection.execute("ALTER TABLE loyalty_cards RENAME TO old_loyalty_cards")
+        connection.execute(CARDS_SCHEMA)
+        connection.execute(STAMPS_SCHEMA)
+        connection.execute(REWARDS_SCHEMA)
+        for index in CARD_INDEXES:
+            connection.execute(index)
+        connection.execute("""
+            INSERT INTO loyalty_cards (id, user_id, program_slug)
+            SELECT id, user_id, program_slug FROM old_loyalty_cards
+        """)
+        connection.execute("""
+            INSERT INTO loyalty_stamps (card_id, scan_id)
+            SELECT card_id, scan_id FROM old_loyalty_stamps
+        """)
+        grant_earned_rewards(connection)
+        connection.execute("DROP TABLE old_loyalty_stamps")
+        connection.execute("DROP TABLE old_loyalty_cards")
 
 
 def migrate_merchant_establishments(connection):
@@ -149,44 +229,158 @@ def save_merchant_program(path, owner_user_id, name, stamp_goal, reward):
             connection.execute("""
                 UPDATE loyalty_programs SET name = ?, stamp_goal = ?, reward = ? WHERE slug = ?
             """, (name, stamp_goal, reward, existing["program_slug"]))
+            grant_earned_rewards(connection, existing["program_slug"])
+
+
+def grant_earned_rewards(connection, program_slug=None):
+    # Legacy cards and a lowered target can both qualify without a new scan.
+    # A completed card keeps the reward promised at the time it qualified.
+    connection.execute("""
+        INSERT INTO loyalty_rewards (card_id, code, card_name, reward, stamp_goal)
+        SELECT card.id, lower(hex(randomblob(16))), program.name, program.reward, program.stamp_goal
+        FROM loyalty_cards AS card JOIN loyalty_programs AS program ON program.slug = card.program_slug
+        WHERE card.archived_at IS NULL AND (? IS NULL OR card.program_slug = ?)
+          AND NOT EXISTS (SELECT 1 FROM loyalty_rewards WHERE card_id = card.id)
+          AND (SELECT count(*) FROM loyalty_stamps WHERE card_id = card.id) >= program.stamp_goal
+    """, (program_slug, program_slug))
+
+
+def public_program(path, code):
+    if not re.fullmatch(PROGRAM_CODE_PATTERN, code):
+        return None
+    with database(path) as connection:
+        row = connection.execute(
+            "SELECT name, code, stamp_goal, reward FROM loyalty_programs WHERE code = ?", (code,),
+        ).fetchone()
+        return dict(row) if row else None
 
 
 def enroll(path, user_id, payload):
-    if not re.fullmatch(re.escape(QR_PREFIX) + r"[A-Za-z0-9_-]{24}", payload):
+    if not re.fullmatch(re.escape(QR_PREFIX) + PROGRAM_CODE_PATTERN, payload):
         return None
     with database(path) as connection:
+        connection.execute("BEGIN IMMEDIATE")
         program = connection.execute(
-            "SELECT slug, name, stamp_goal, reward FROM loyalty_programs WHERE code = ?",
+            "SELECT slug FROM loyalty_programs WHERE code = ?",
             (payload[len(QR_PREFIX):],),
         ).fetchone()
         if program is None:
             return None
         added = connection.execute("""
             INSERT INTO loyalty_cards (id, user_id, program_slug) VALUES (?, ?, ?)
-            ON CONFLICT (user_id, program_slug) DO NOTHING
+            ON CONFLICT (user_id, program_slug) WHERE archived_at IS NULL DO NOTHING
         """, (uuid4().hex, user_id, program["slug"])).rowcount == 1
-        card = connection.execute(
-            "SELECT id FROM loyalty_cards WHERE user_id = ? AND program_slug = ?",
-            (user_id, program["slug"]),
-        ).fetchone()
-    return {"id": card["id"], "name": program["name"], "stamp_goal": program["stamp_goal"],
-            "reward": program["reward"], "added": added}
+        card = connection.execute(f"""
+            SELECT {CARD_FIELDS}
+            {CARD_TABLES}
+            WHERE card.user_id = ? AND card.program_slug = ? AND card.archived_at IS NULL
+        """, (user_id, program["slug"])).fetchone()
+    return {**card, "added": added}
+
+
+def stamp_member_card(path, merchant_id, payload, scan_id):
+    if not re.fullmatch(re.escape(MEMBER_QR_PREFIX) + r"[0-9a-f]{32}", payload):
+        return None
+    with database(path) as connection:
+        # Serialize writes so simultaneous scans cannot exceed the program's goal.
+        connection.execute("BEGIN IMMEDIATE")
+        card = connection.execute(f"""
+            SELECT {CARD_FIELDS}
+            {CARD_TABLES}
+            JOIN merchant_programs AS merchant ON merchant.program_slug = card.program_slug
+            WHERE merchant.owner_user_id = ? AND card.id = ? AND card.archived_at IS NULL
+        """, (merchant_id, payload[len(MEMBER_QR_PREFIX):])).fetchone()
+        if card is None:
+            return None
+        added = card["stamps"] < card["stamp_goal"] and connection.execute("""
+            INSERT INTO loyalty_stamps (card_id, scan_id, stamped_at) VALUES (?, ?, ?)
+            ON CONFLICT (card_id, scan_id) DO NOTHING
+        """, (card["id"], scan_id, datetime.now(timezone.utc).isoformat(timespec="seconds"))).rowcount == 1
+        stamps = card["stamps"] + int(added)
+        if added and stamps == card["stamp_goal"]:
+            connection.execute("""
+                INSERT INTO loyalty_rewards (card_id, code, card_name, reward, stamp_goal)
+                VALUES (?, ?, ?, ?, ?)
+            """, (card["id"], secrets.token_hex(16), card["name"], card["reward"], card["stamp_goal"]))
+        return {**card, "stamps": stamps, "added": added}
+
+
+def redeem_reward(path, merchant_id, payload):
+    if not re.fullmatch(re.escape(REWARD_QR_PREFIX) + r"[0-9a-f]{32}", payload):
+        return None
+    with database(path) as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        card = connection.execute("""
+            SELECT card.id, card.user_id, card.program_slug, card.archived_at, prize.reward
+            FROM loyalty_rewards AS prize
+            JOIN loyalty_cards AS card ON card.id = prize.card_id
+            JOIN merchant_programs AS merchant ON merchant.program_slug = card.program_slug
+            WHERE merchant.owner_user_id = ? AND prize.code = ?
+        """, (merchant_id, payload[len(REWARD_QR_PREFIX):])).fetchone()
+        if card is None:
+            return None
+        if card["archived_at"]:
+            return {"reward": card["reward"], "redeemed": False, "recorded_at": card["archived_at"]}
+        now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        connection.execute("UPDATE loyalty_cards SET archived_at = ? WHERE id = ?", (now, card["id"]))
+        connection.execute("""
+            INSERT INTO loyalty_cards (id, user_id, program_slug) VALUES (?, ?, ?)
+        """, (uuid4().hex, card["user_id"], card["program_slug"]))
+        return {"reward": card["reward"], "redeemed": True, "recorded_at": now}
 
 
 def cards_for(path, user_id):
     with database(path) as connection:
-        return [dict(row) for row in connection.execute("""
-            SELECT card.id, program.name, program.stamp_goal, program.reward
-            FROM loyalty_cards AS card JOIN loyalty_programs AS program ON program.slug = card.program_slug
-            WHERE card.user_id = ? ORDER BY program.name COLLATE NOCASE, card.id
+        return [dict(row) for row in connection.execute(f"""
+            SELECT {CARD_FIELDS}
+            {CARD_TABLES}
+            WHERE card.user_id = ?
+            ORDER BY card.archived_at DESC, name COLLATE NOCASE, card.id
         """, (user_id,))]
 
 
 def owned_card(path, user_id, card_id):
     with database(path) as connection:
-        row = connection.execute("""
-            SELECT card.id, program.name, program.stamp_goal, program.reward
-            FROM loyalty_cards AS card JOIN loyalty_programs AS program ON program.slug = card.program_slug
+        row = connection.execute(f"""
+            SELECT {CARD_FIELDS}
+            {CARD_TABLES}
             WHERE card.user_id = ? AND card.id = ?
         """, (user_id, card_id)).fetchone()
         return dict(row) if row else None
+
+
+def replacement_card(path, user_id, archived_id):
+    with database(path) as connection:
+        row = connection.execute(f"""
+            SELECT {CARD_FIELDS}
+            {CARD_TABLES}
+            JOIN loyalty_cards AS previous ON previous.program_slug = card.program_slug
+                AND previous.user_id = card.user_id
+            WHERE card.user_id = ? AND previous.id = ? AND card.archived_at IS NULL
+        """, (user_id, archived_id)).fetchone()
+        return dict(row) if row else None
+
+
+def rewards_given(path, merchant_id, start, end):
+    with database(path) as connection:
+        return [dict(row) for row in connection.execute("""
+            SELECT prize.reward, card.archived_at AS recorded_at
+            FROM merchant_programs AS merchant
+            JOIN loyalty_cards AS card ON card.program_slug = merchant.program_slug
+            JOIN loyalty_rewards AS prize ON prize.card_id = card.id
+            WHERE merchant.owner_user_id = ? AND card.archived_at >= ? AND card.archived_at < ?
+            ORDER BY card.archived_at DESC, card.id
+        """, (merchant_id, start, end))]
+
+
+def stamp_activity(path, merchant_id, start, end):
+    with database(path) as connection:
+        return [dict(row) for row in connection.execute("""
+            SELECT stamp.stamped_at, count(*) OVER () AS total
+            FROM merchant_programs AS merchant
+            JOIN loyalty_cards AS card ON card.program_slug = merchant.program_slug
+            JOIN loyalty_stamps AS stamp ON stamp.card_id = card.id
+            WHERE merchant.owner_user_id = ? AND stamp.stamped_at >= ? AND stamp.stamped_at < ?
+            ORDER BY stamp.stamped_at DESC, stamp.card_id, stamp.scan_id
+            LIMIT 50
+        """, (merchant_id, start, end))]

@@ -3,60 +3,53 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>SOGRA — Account</title>
+  <title>SOGRA — {{ 'Set up your profile' if setup else 'Account' }}</title>
   <link rel="stylesheet" href="/static/style.css">
+  {% if setup %}<link rel="stylesheet" href="/static/site.css">{% endif %}
   <script src="/static/register.js" defer></script>
-  <script src="/static/account.js" defer></script>
 </head>
-<body>
-  <main class="account-page">
-    <section class="account-shell">
+<body{% if setup %} class="sogra-access"{% endif %}>
+  <main class="{{ 'auth-page' if setup else 'account-page' }}">
+    <section class="{{ 'auth-shell' if setup else 'account-shell' }}">
+      {% if setup %}
+      <img class="brand-logo" src="{{ url_for('static', filename='SOGRA.svg') }}" alt="SOGRA">
+      <h1>Set up your profile</h1>
+      {% else %}
       <div class="account-heading">
         <h1>Account</h1>
         <a class="icon-button" href="{{ url_for('preview_home' if preview else 'home') }}" aria-label="Close account" title="Close">&times;</a>
       </div>
-      <form id="send-email-code" action="/account/email-verification/send" method="POST">
-        <input type="hidden" name="csrf_token" value="{{ session.csrf_token }}">
-      </form>
-      <form class="account-form" action="/account" method="POST">
+      {% endif %}
+      <form class="{{ 'auth-card' if setup else 'account-form' }}" action="{{ url_for('account') }}" method="POST">
         <input type="hidden" name="csrf_token" value="{{ session.csrf_token }}">
         {% if error %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
         <div class="field">
-          <label for="display-name">Display name</label>
-          <input id="display-name" name="display_name" type="text" autocomplete="nickname" maxlength="40" value="{{ profile.display_name }}" required>
+          <label for="display-name">Preferred name{{ '' if setup else ' (optional)' }}</label>
+          <input id="display-name" name="display_name" type="text" autocomplete="nickname" maxlength="40"
+                 value="{{ profile.display_name }}" {% if setup %}required{% endif %}>
         </div>
+        {% if not setup %}
         <div class="field">
-          <label for="phone">Phone number</label>
-          <input id="phone" type="tel" value="{{ profile.phone }}" readonly aria-readonly="true">
+          <label for="account-email">Sign-in email</label>
+          <input id="account-email" type="email" value="{{ profile.email }}" readonly>
         </div>
+        {% endif %}
         <div class="field">
-          <label for="city">City</label>
-          <input id="city" name="city" type="text" placeholder="City or postal code" list="city-options" autocomplete="off" maxlength="150" aria-describedby="city-status" value="{{ profile.city }}" required>
+          <label for="city">City of residence{{ '' if setup else ' (optional)' }}</label>
+          <input id="city" name="city" type="text" placeholder="City or postal code" autocomplete="off"
+                 maxlength="150" aria-describedby="city-status" value="{{ profile.city }}" {% if setup %}required{% endif %}>
           <input id="city-code" name="city_code" type="hidden" value="{{ profile.city_code }}">
-          <datalist id="city-options"></datalist>
+          <ul id="city-options" class="city-options" aria-label="Matching cities" hidden></ul>
           <p id="city-status" class="field-help" role="status" aria-live="polite"></p>
         </div>
-        <div class="field">
-          <label for="recovery-email">Recovery email (optional)</label>
-          <div class="email-input-row">
-            <input id="recovery-email" name="recovery_email" type="email" autocomplete="email" maxlength="254" value="{{ profile.recovery_email }}" aria-describedby="recovery-help">
-            {% if email_verified %}
-            <span id="email-verified" class="email-verified" role="status" aria-label="Recovery email verified" title="Recovery email verified" data-email="{{ profile.recovery_email }}">
-              <img src="/static/icons/check.svg" width="20" height="20" alt="Recovery email verified">
-            </span>
-            {% endif %}
-          </div>
-          <p class="field-help" id="recovery-help">Used only if you lose access to your phone number. Never used for marketing.</p>
-          {% if profile.recovery_email and profile.recovery_email == saved_email and not preview %}
-          {% if email_verified %}
-          <p id="email-verified-text" class="field-help">Recovery email verified</p>
-          {% else %}
-          <button id="verify-email-button" class="account-save" type="submit" form="send-email-code" data-email="{{ saved_email }}">Verify recovery email</button>
-          {% endif %}
-          {% endif %}
-        </div>
-        <button class="account-save" type="submit">Save</button>
+        <button {% if not setup %}class="account-save" {% endif %}type="submit">{{ 'Continue to my cards' if setup else 'Save' }}</button>
       </form>
+      {% if setup %}
+      <form class="switch-page" method="post" action="{{ url_for('logout') }}">
+        <input type="hidden" name="csrf_token" value="{{ session.csrf_token }}">
+        <button class="loyalty-text-button" type="submit">Log out</button>
+      </form>
+      {% endif %}
     </section>
   </main>
 </body>

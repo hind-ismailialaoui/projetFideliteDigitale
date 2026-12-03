@@ -1,204 +1,172 @@
+import { createQrScanner, postQr } from './qr-scanner.js';
 import { updateWalletCard } from './wallet-card.js';
 
-(() => {
-  const dialog = document.querySelector('#loyalty-dialog');
-  const title = document.querySelector('#loyalty-dialog-title');
-  const scanner = document.querySelector('#loyalty-scanner');
-  const confirmation = document.querySelector('#loyalty-confirmation');
-  const video = document.querySelector('#loyalty-video');
-  const status = document.querySelector('#loyalty-scan-status');
-  const retry = document.querySelector('#loyalty-retry');
-  const photo = document.querySelector('#loyalty-photo');
-  const list = document.querySelector('#loyalty-list');
-  const empty = document.querySelector('#loyalty-empty');
-  const rowTemplate = document.querySelector('#loyalty-card-row-template');
-  const wallet = document.querySelector('#loyalty-wallet-link');
-  const walletActions = document.querySelector('#loyalty-wallet-actions');
-  const csrf = document.querySelector('#loyalty-csrf').value;
-  const canvas = document.createElement('canvas');
-  const context = canvas.getContext('2d', { willReadFrequently: true });
-  const cards = new Map(Array.from(list.querySelectorAll('[data-card-id]'), row => [row.dataset.cardId, row]));
+const dialog = document.querySelector('#loyalty-dialog');
+const title = document.querySelector('#loyalty-dialog-title');
+const confirmation = document.querySelector('#loyalty-confirmation');
+const walletCard = confirmation.querySelector('[data-wallet-card]');
+const memberQr = confirmation.querySelector('.loyalty-member-qr');
+const memberImage = memberQr.querySelector('img');
+const qrCaption = memberQr.querySelector('figcaption');
+const rewardSummary = confirmation.querySelector('.loyalty-reward-summary');
+const rewardName = confirmation.querySelector('[data-reward-name]');
+const rewardMessage = confirmation.querySelector('[data-reward-message]');
+const newCycle = confirmation.querySelector('.loyalty-new-cycle');
+const wallet = document.querySelector('#loyalty-wallet-link');
+const walletActions = document.querySelector('#loyalty-wallet-actions');
+const list = document.querySelector('#loyalty-list');
+const archive = document.querySelector('#loyalty-archive');
+const archiveList = document.querySelector('#loyalty-archive-list');
+const empty = document.querySelector('#loyalty-empty');
+const rowTemplate = document.querySelector('#loyalty-card-row-template');
+const cards = new Map(Array.from(document.querySelectorAll('[data-card-id]'), row => [row.dataset.cardId, row]));
+let selectedCard;
+let refreshTimer;
+let nextCard;
 
-  let stream;
-  let timer;
-  let operation = 0;
+const camera = createQrScanner(dialog, qr => postQr(dialog, qr), card => {
+  displayCard(card);
+  showCard(card, card.added ? 'Card added' : 'Card already added');
+});
 
-  function stopCamera() {
-    window.clearTimeout(timer);
-    stream?.getTracks().forEach(track => track.stop());
-    stream = null;
-    video.srcObject = null;
+function stopRefreshing() {
+  selectedCard = null;
+  window.clearTimeout(refreshTimer);
+}
+
+function displayDetails(card) {
+  const archived = Boolean(card.archived_at);
+  const rewardReady = Boolean(card.reward_qr_url);
+  rewardSummary.hidden = !archived && !rewardReady;
+  if (archived || rewardReady) {
+    const heading = archived ? 'Reward collected' : 'Congratulations!';
+    if (title.textContent !== heading) title.textContent = heading;
+    rewardName.textContent = card.reward || 'Loyalty reward';
+    rewardMessage.textContent = archived ? 'This card has been archived.' : 'You’ve earned your reward.';
   }
-
-  function startOperation() {
-    stopCamera();
-    retry.hidden = true;
-    return ++operation;
+  nextCard = card.next_card || null;
+  newCycle.hidden = !nextCard;
+  updateWalletCard(walletCard, card.name, card.stamp_goal, rewardSummary.hidden ? card.reward : '', card.stamps);
+  const qrUrl = card.reward_qr_url || card.qr_url;
+  if (qrUrl) {
+    memberImage.alt = rewardReady ? 'Your reward QR code' : 'Your customer QR code';
+    qrCaption.textContent = rewardReady
+      ? 'Show this code to staff to claim your reward.'
+      : 'Show this code to staff to collect a stamp.';
+    if (memberImage.getAttribute('src') !== qrUrl) memberImage.src = qrUrl;
+  } else {
+    memberImage.removeAttribute('src');
   }
-
-  function active(current) {
-    return dialog.open && current === operation;
+  memberQr.hidden = !qrUrl;
+  if (card.wallet_url) {
+    wallet.href = card.wallet_url;
+  } else {
+    wallet.removeAttribute('href');
   }
+  walletActions.hidden = !card.wallet_url;
+}
 
-  function decode(source, width, height) {
-    const scale = Math.min(1, 960 / Math.max(width, height));
-    canvas.width = Math.max(1, Math.round(width * scale));
-    canvas.height = Math.max(1, Math.round(height * scale));
-    context.drawImage(source, 0, 0, canvas.width, canvas.height);
-    const pixels = context.getImageData(0, 0, canvas.width, canvas.height);
-    const result = window.jsQR(pixels.data, pixels.width, pixels.height);
-    return result?.data;
-  }
-
-  function scanError(message) {
-    stopCamera();
-    status.textContent = message;
-    retry.hidden = !navigator.mediaDevices?.getUserMedia;
-  }
-
-  function showCard(card, heading) {
-    scanner.hidden = true;
-    confirmation.hidden = false;
-    title.textContent = heading;
-    updateWalletCard(confirmation.querySelector('[data-wallet-card]'), card.name, card.stamp_goal, card.reward);
-    const walletUrl = card.wallet_url;
-    if (walletUrl) {
-      wallet.href = walletUrl;
-    } else {
-      wallet.removeAttribute('href');
-    }
-    walletActions.hidden = !walletUrl;
-    if (!dialog.open) dialog.showModal();
-    title.focus();
-  }
-
-  function displayCard(card) {
-    let row = cards.get(card.id);
-    if (!row) {
-      const item = rowTemplate.content.cloneNode(true);
-      row = item.querySelector('button');
-      row.dataset.cardId = card.id;
-      list.prepend(item);
-      cards.set(card.id, row);
-    }
-    row.querySelector('.loyalty-card-name').textContent = card.name;
-    row.dataset.walletUrl = card.wallet_url || '';
-    row.dataset.stampGoal = card.stamp_goal;
-    row.dataset.reward = card.reward;
-    list.hidden = false;
-    empty.hidden = true;
-  }
-
-  async function submitQr(qr, current) {
-    stopCamera();
-    status.textContent = 'Adding your loyalty card…';
-    try {
-      const response = await fetch(dialog.dataset.scanUrl, {
-        method: 'POST',
-        body: new URLSearchParams({ csrf_token: csrf, qr }),
-      });
-      const card = response.headers.get('content-type')?.includes('application/json') ? await response.json() : null;
-      if (!response.ok || !card) {
-        throw new Error(card?.error || 'We couldn’t add this card. Please try again.');
-      }
-      displayCard(card);
-      if (active(current)) showCard(card, card.added ? 'Card added' : 'Card already added');
-    } catch (error) {
-      if (active(current)) scanError(error.message);
-    }
-  }
-
-  async function startCamera() {
-    const current = startOperation();
-    if (typeof window.jsQR !== 'function' || !context) {
-      status.textContent = 'The QR reader could not load. Refresh the page and try again.';
-      return;
-    }
-    if (!navigator.mediaDevices?.getUserMedia) {
-      status.textContent = 'Open SOGRA over HTTPS to use the camera, or choose a QR image.';
-      return;
-    }
-
-    status.textContent = 'Opening the camera…';
-    try {
-      const camera = await navigator.mediaDevices.getUserMedia({
-        audio: false,
-        video: { facingMode: { ideal: 'environment' }, width: { ideal: 960 } },
-      });
-      if (!active(current)) {
-        camera.getTracks().forEach(track => track.stop());
+async function refreshCard(selection) {
+  if (!dialog.open || selectedCard !== selection) return;
+  try {
+    if (!document.hidden) {
+      const response = await fetch(selection.details_url);
+      if (response.status === 401 || response.status === 404) {
+        if (selectedCard === selection) stopRefreshing();
         return;
       }
-      stream = camera;
-      video.srcObject = camera;
-      await video.play();
-      if (!active(current)) return;
-      status.textContent = 'Place the QR code inside the frame.';
-      const readFrame = () => {
-        if (!active(current)) return;
-        if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && video.videoWidth) {
-          const qr = decode(video, video.videoWidth, video.videoHeight);
-          if (qr) {
-            submitQr(qr, current);
-            return;
-          }
+      if (response.ok && selectedCard === selection) {
+        const card = await response.json();
+        if (selectedCard === selection && dialog.open) {
+          displayCard(card);
+          if (card.next_card) displayCard(card.next_card);
+          displayDetails(card);
+          if (card.archived_at) stopRefreshing();
         }
-        timer = window.setTimeout(readFrame, 160);
-      };
-      readFrame();
-    } catch {
-      if (active(current)) scanError('Camera unavailable. Check permissions or choose a QR image.');
+      }
+    }
+  } catch {
+    // Keep the open card scannable while the connection recovers.
+  } finally {
+    if (dialog.open && selectedCard === selection) {
+      refreshTimer = window.setTimeout(() => refreshCard(selection), 4000);
     }
   }
+}
 
-  document.querySelector('#loyalty-add').addEventListener('click', () => {
-    scanner.hidden = false;
-    confirmation.hidden = true;
-    title.textContent = 'Scan a QR code';
-    dialog.showModal();
-    title.focus();
-    startCamera();
-  });
-  retry.addEventListener('click', startCamera);
-  document.querySelector('#loyalty-photo-button').addEventListener('click', () => photo.click());
+function showCard(card, heading) {
+  camera.stop();
+  camera.scanner.hidden = true;
+  confirmation.hidden = false;
+  title.textContent = heading;
+  displayDetails(card);
+  if (!dialog.open) dialog.showModal();
+  title.focus();
+  stopRefreshing();
+  if (card.details_url) {
+    selectedCard = card;
+    refreshCard(card);
+  }
+}
 
-  photo.addEventListener('change', async () => {
-    const file = photo.files[0];
-    photo.value = '';
-    if (!file || !dialog.open) return;
-    const current = startOperation();
-    status.textContent = 'Reading the QR image…';
-    const url = URL.createObjectURL(file);
-    try {
-      const image = new Image();
-      image.src = url;
-      await image.decode();
-      if (!active(current)) return;
-      const qr = decode(image, image.naturalWidth, image.naturalHeight);
-      if (qr) {
-        await submitQr(qr, current);
-      } else {
-        scanError('No QR code was found. Try another image or scan with the camera.');
-      }
-    } catch {
-      if (active(current)) scanError('We couldn’t read this image. Try a PNG or JPG.');
-    } finally {
-      URL.revokeObjectURL(url);
-    }
-  });
+function displayCard(card) {
+  let row = cards.get(card.id);
+  const destination = card.archived_at ? archiveList : list;
+  if (!row) {
+    const item = rowTemplate.content.cloneNode(true);
+    row = item.querySelector('button');
+    row.dataset.cardId = card.id;
+    cards.set(card.id, row);
+  }
+  if (row.parentElement.parentElement !== destination) destination.prepend(row.parentElement);
+  row.querySelector('.loyalty-card-name').textContent = card.name;
+  row.querySelector('.loyalty-card-count').textContent = card.archived_at ? 'Collected'
+    : card.reward_qr_url ? 'Reward ready' : `${card.stamps} / ${card.stamp_goal}`;
+  row.dataset.walletUrl = card.wallet_url || '';
+  row.dataset.detailsUrl = card.details_url || '';
+  row.dataset.qrUrl = card.qr_url || '';
+  row.dataset.rewardQrUrl = card.reward_qr_url || '';
+  row.dataset.archivedAt = card.archived_at || '';
+  row.dataset.stampGoal = card.stamp_goal;
+  row.dataset.stamps = card.stamps;
+  row.dataset.reward = card.reward;
+  list.hidden = !list.children.length;
+  empty.hidden = !list.hidden;
+  archive.hidden = !archiveList.children.length;
+}
 
-  list.addEventListener('click', event => {
-    const row = event.target.closest('[data-card-id]');
-    if (!row) return;
-    showCard({
-      name: row.querySelector('.loyalty-card-name').textContent,
-      stamp_goal: Number(row.dataset.stampGoal),
-      reward: row.dataset.reward,
-      wallet_url: row.dataset.walletUrl,
-    }, 'Loyalty card');
-  });
-  dialog.addEventListener('close', () => {
-    if (!dialog.open) startOperation();
-  });
-  window.addEventListener('pagehide', startOperation);
-})();
+document.querySelector('#loyalty-add').addEventListener('click', () => {
+  stopRefreshing();
+  confirmation.hidden = true;
+  title.textContent = 'Scan a QR code';
+  dialog.showModal();
+  title.focus();
+  camera.start();
+});
+function showCardRow(row) {
+  if (!row) return;
+  showCard({
+    name: row.querySelector('.loyalty-card-name').textContent,
+    stamp_goal: Number(row.dataset.stampGoal),
+    stamps: Number(row.dataset.stamps),
+    reward: row.dataset.reward,
+    wallet_url: row.dataset.walletUrl,
+    details_url: row.dataset.detailsUrl,
+    qr_url: row.dataset.qrUrl,
+    reward_qr_url: row.dataset.rewardQrUrl,
+    archived_at: row.dataset.archivedAt,
+  }, 'Loyalty card');
+}
+function openCardRow(event) {
+  showCardRow(event.target.closest('[data-card-id]'));
+}
+list.addEventListener('click', openCardRow);
+archiveList.addEventListener('click', openCardRow);
+newCycle.addEventListener('click', () => {
+  if (nextCard) showCard(nextCard, 'New loyalty card');
+});
+dialog.addEventListener('close', () => {
+  if (!dialog.open) stopRefreshing();
+});
+window.addEventListener('pagehide', stopRefreshing);
+showCardRow(cards.get(document.body.dataset.initialCard));

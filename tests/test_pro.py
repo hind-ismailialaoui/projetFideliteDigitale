@@ -41,83 +41,74 @@ class ProTests(unittest.TestCase):
             token = session['csrf_token']
         return self.client.post(path, data={'csrf_token': token, **data})
 
-    def confirm_registration(self, **data):
-        with self.client.session_transaction() as session:
-            draft_id = session['pro_registration_draft']['id']
-        return self.post('/pro/register/confirm', draft_id=draft_id, **data)
+    def verified_user(self):
+        return SimpleNamespace(
+            id='merchant-1', email=self.EMAIL, email_confirmed_at='2026-01-01', user_metadata={},
+        )
 
+    def stub_confirmed_link(self, auth):
+        user = self.verified_user()
+        auth.return_value.exchange_code_for_session.return_value = SimpleNamespace(
+            user=user, session=SimpleNamespace(access_token='access', refresh_token='refresh'),
+        )
+        auth.return_value.get_user.return_value = SimpleNamespace(user=user)
+        return user
+
+    @patch('app.request_email_link', return_value=httpx.Response(200))
     @patch('app.auth_client')
-    def test_pro_uses_existing_phone_login_and_lands_in_dashboard(self, auth):
+    def test_pro_uses_existing_email_login_and_lands_in_dashboard(self, auth, send):
         public = self.client.get('/')
-        self.assertEqual(public.status_code, 200)
         for destination in (b'/login', b'/register', b'/pro'):
             self.assertIn(b'href="' + destination + b'"', public.data)
         self.assertEqual(self.client.get('/pro').location, '/pro/login')
         login = self.client.get('/pro/login')
         self.assertIn(b'href="/pro/register"', login.data)
-        self.assertEqual(self.post('/pro/login', phone='0612345678').location, '/verify-code')
-        auth.return_value.sign_in_with_otp.assert_called_once_with({
-            'phone': '+33612345678', 'options': {'should_create_user': False},
-        })
-        prompt = self.client.get('/verify-code')
-        self.assertIn(b'href="/pro/login"', prompt.data)
-        user = SimpleNamespace(id='merchant-1', user_metadata={})
-        auth.return_value.verify_otp.return_value = SimpleNamespace(
-            user=user, session=SimpleNamespace(access_token='access', refresh_token='refresh'),
-        )
-        auth.return_value.get_user.return_value = SimpleNamespace(user=user)
-        self.assertEqual(self.post('/verify-code', code='123456').location, '/pro')
+        self.assertEqual(self.post('/pro/login', email=self.EMAIL).status_code, 200)
+        self.assertEqual(send.call_args.args, (self.EMAIL,))
+        self.assertFalse(send.call_args.kwargs['register'])
+        self.stub_confirmed_link(auth)
+        self.assertEqual(self.client.get('/auth/confirm?code=login-code').location, '/pro')
         self.assertIn(b'Register your business', self.client.get('/pro').data)
 
     @patch('business_registry.find_establishment')
     @patch('app.french_cities')
+    @patch('app.request_email_link', return_value=httpx.Response(200))
     @patch('app.auth_client')
-    def test_pro_register_confirms_establishment_before_sms_and_persists_contact(self, auth, cities, registry):
+    def test_pro_register_validates_siret_then_opens_dashboard_from_email(self, auth, send, cities, registry):
         self.assertNotIn(b'name="siret"', self.client.get('/register').data)
         form = self.client.get('/pro/register').data
         self.assertIn(b'name="siret"', form)
         self.assertIn(b'name="email"', form)
         self.assertNotIn(b'name="city"', form)
-        self.assertEqual(self.client.get('/pro/register/confirm').location, '/pro/register')
-        self.assertEqual(self.post('/pro/register', phone='0612345678', siret=self.SIRET).status_code, 400)
-        registration = {'phone': '0612345678', 'email': self.EMAIL}
-        self.assertEqual(self.post('/pro/register', **registration).status_code, 400)
+        self.assertNotIn(b'name="phone"', form)
+        self.assertEqual(self.client.get('/pro/register/confirm').status_code, 404)
+        self.assertEqual(self.post('/pro/register', siret=self.SIRET).status_code, 400)
+        self.assertEqual(self.post('/pro/register', email=self.EMAIL).status_code, 400)
         registry.assert_not_called()
         registry.return_value = {**self.ESTABLISHMENT, 'status': 'F'}
-        closed = self.post('/pro/register', **registration, siret=self.SIRET)
+        closed = self.post('/pro/register', email=self.EMAIL, siret=self.SIRET)
         self.assertEqual(closed.status_code, 400)
         self.assertIn(b'listed as closed', closed.data)
-        auth.assert_not_called()
+        send.assert_not_called()
 
         registry.return_value = self.ESTABLISHMENT
-        response = self.post('/pro/register', **registration, siret='123 456 789 01234')
-        self.assertEqual(response.location, '/pro/register/confirm')
+        response = self.post('/pro/register', email=self.EMAIL, siret='123 456 789 01234')
+        self.assertEqual(response.status_code, 200)
         registry.assert_called_with(self.SIRET)
-        auth.assert_not_called()
+        send.assert_called_once()
+        self.assertEqual(send.call_args.args, (self.EMAIL,))
+        self.assertTrue(send.call_args.kwargs['register'])
         cities.assert_not_called()
-        confirmation = self.client.get('/pro/register/confirm').data
-        for value in ('Maison Canelle', 'Canelle SARL', '10 rue de Test', '10.71C', 'Branch', self.EMAIL, self.SIRET):
-            self.assertIn(value.encode(), confirmation)
-        self.assertIn(self.EMAIL.encode(), self.client.get('/pro/register').data)
-
-        self.assertEqual(self.post('/pro/register/confirm', draft_id='old').location, '/pro/register/confirm')
-        auth.assert_not_called()
-        self.assertEqual(self.confirm_registration(email='ignored@example.org').location, '/verify-code')
-        auth.return_value.sign_in_with_otp.assert_called_once_with({
-            'phone': '+33612345678',
-            'options': {'should_create_user': True},
-        })
-        self.assertIn(b'href="/pro/register"', self.client.get('/verify-code').data)
+        for value in ('Check your email', 'Maison Canelle', 'Canelle SARL', '10 rue de Test',
+                      '10.71C', 'Branch', self.EMAIL, self.SIRET):
+            self.assertIn(value.encode(), response.data)
         self.assertIsNone(loyalty.merchant_profile(self.database, 'merchant-1'))
 
-        user = SimpleNamespace(id='merchant-1', user_metadata={})
-        auth.return_value.verify_otp.return_value = SimpleNamespace(
-            user=user, session=SimpleNamespace(access_token='access', refresh_token='refresh'),
-        )
-        auth.return_value.get_user.return_value = SimpleNamespace(user=user)
-        self.assertEqual(self.post('/verify-code', code='123456').location, '/pro')
-        self.assertEqual(loyalty.merchant_profile(self.database, user.id)['email'], self.EMAIL)
+        user = self.stub_confirmed_link(auth)
+        self.assertEqual(self.client.get('/auth/confirm?code=register-code').location, '/pro')
         dashboard = self.client.get('/pro')
+        self.assertNotIn(b'My cards', dashboard.data)
+        self.assertNotIn(b'href="/home"', dashboard.data)
         self.assertNotIn(b'name="siret"', dashboard.data)
         self.assertIn(b'name="business_name"', dashboard.data)
         self.assertIn(b'value="Maison Canelle"', dashboard.data)
@@ -139,12 +130,12 @@ class ProTests(unittest.TestCase):
         self.assertEqual(self.post('/pro', business_name='Bakery').location, '/pro/login')
         self.assertEqual(self.client.get('/pro/qr.png').location, '/pro/login')
 
-        authenticate.return_value = SimpleNamespace(id='merchant-1')
+        authenticate.return_value = self.verified_user()
         self.assertEqual(self.client.get('/pro/qr.png').status_code, 404)
         self.assertEqual(self.client.post('/pro', data={'business_name': 'Bakery'}).status_code, 400)
         self.assertEqual(self.post('/pro', business_name='Bakery').location, '/pro/register')
-        self.assertEqual(self.post('/pro/register', email=self.EMAIL, siret=self.SIRET).location, '/pro/register/confirm')
-        self.assertEqual(self.confirm_registration().location, '/pro')
+        self.assertEqual(self.post('/pro/register', email='ignored@example.org', siret=self.SIRET).location, '/pro')
+        self.assertEqual(loyalty.merchant_profile(self.database, 'merchant-1')['email'], self.EMAIL)
         self.assertEqual(self.post('/pro', business_name=' a\tb ').status_code, 400)
         response = self.post('/pro', business_name=' Maison Canelle ', stamp_goal='8', reward='Free coffee')
         self.assertEqual(response.status_code, 303)
@@ -153,6 +144,12 @@ class ProTests(unittest.TestCase):
         registry.assert_called_once_with(self.SIRET)
         first_qr = self.client.get('/pro/qr.png')
         self.assertEqual(first_qr.mimetype, 'image/png')
+        program = loyalty.merchant_program(self.database, 'merchant-1')
+        with patch('app.qr_response') as render_qr:
+            render_qr.return_value = ('qr', 200)
+            with patch.dict(app.config, AUTH_CALLBACK_URL='https://sogra.example.org/auth/confirm'):
+                self.assertEqual(self.client.get('/pro/qr.png').status_code, 200)
+            render_qr.assert_called_once_with(f'https://sogra.example.org/join/{program["code"]}', 'sogra-qr.png')
         self.assertEqual(self.post('/pro', stamp_goal='0').status_code, 400)
         self.assertEqual(self.post('/pro', stamp_goal='21').status_code, 400)
         self.assertEqual(loyalty.merchant_program(self.database, 'merchant-1')['stamp_goal'], 8)
@@ -163,7 +160,9 @@ class ProTests(unittest.TestCase):
         self.assertTrue(download.headers['Content-Disposition'].startswith('attachment;'))
 
         program = loyalty.merchant_program(self.database, 'merchant-1')
-        authenticate.return_value = SimpleNamespace(id='merchant-2', user_metadata={'display_name': 'Alex'})
+        authenticate.return_value = SimpleNamespace(id='merchant-2', user_metadata={
+            'display_name': 'Alex', 'customer_profile_completed': True,
+        })
         self.assertEqual(self.client.get('/pro/qr.png').status_code, 404)
         card = self.post('/loyalty/scan', qr=loyalty.QR_PREFIX + program['code']).get_json()
         self.assertEqual(card['name'], 'Maison Canelle Rewards')
@@ -175,8 +174,9 @@ class ProTests(unittest.TestCase):
         self.assertNotEqual(self.client.get('/pro/qr.png').data, first_qr.data)
 
     @patch('business_registry.find_establishment')
-    @patch('app.authenticated_user', return_value=SimpleNamespace(id='merchant-1'))
-    def test_creation_requires_a_public_active_establishment(self, _authenticate, registry):
+    @patch('app.authenticated_user')
+    def test_creation_requires_a_public_active_establishment(self, authenticate, registry):
+        authenticate.return_value = self.verified_user()
         self.client.get('/pro/register')
         self.assertEqual(self.post('/pro/register', email=self.EMAIL, siret='123456789').status_code, 400)
         registry.assert_not_called()
@@ -190,8 +190,9 @@ class ProTests(unittest.TestCase):
         self.assertIsNone(loyalty.merchant_program(self.database, 'merchant-1'))
 
     @patch('business_registry.find_establishment')
-    @patch('app.authenticated_user', return_value=SimpleNamespace(id='merchant-1'))
-    def test_existing_merchant_can_complete_contact_without_changing_qr(self, _authenticate, registry):
+    @patch('app.authenticated_user')
+    def test_existing_merchant_can_complete_contact_without_changing_qr(self, authenticate, registry):
+        authenticate.return_value = self.verified_user()
         registry.return_value = self.ESTABLISHMENT
         loyalty.program_qr(self.database, 'bakery', 'Bakery')
         with loyalty.database(self.database) as connection:
@@ -200,8 +201,7 @@ class ProTests(unittest.TestCase):
         self.assertIn(b'Complete your business details', self.client.get('/pro').data)
         self.assertNotIn(b'name="phone"', self.client.get('/pro/register').data)
         original = self.client.get('/pro/qr.png').data
-        self.assertEqual(self.post('/pro/register', email=self.EMAIL).location, '/pro/register/confirm')
-        self.assertEqual(self.confirm_registration().location, '/pro')
+        self.assertEqual(self.post('/pro/register', email=self.EMAIL).location, '/pro')
         registry.assert_called_once_with(self.SIRET)
         self.assertEqual(loyalty.merchant_profile(self.database, 'merchant-1')['email'], self.EMAIL)
         self.assertEqual(self.client.get('/pro/qr.png').data, original)

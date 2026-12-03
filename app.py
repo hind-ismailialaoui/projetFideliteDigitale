@@ -1,6 +1,5 @@
 import os
 import base64
-import json
 import re
 import secrets
 import sqlite3
@@ -8,25 +7,27 @@ import hashlib
 import hmac
 import time
 import unicodedata
-from datetime import timedelta
+from collections import Counter
+from datetime import date, datetime, timedelta, timezone
 from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 import click
 import httpx
-import phonenumbers
 import segno
-from babel import Locale
 from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from dotenv import load_dotenv
 from email_validator import EmailNotValidError, validate_email
-from flask import Flask, abort, flash, jsonify, redirect, render_template, request, send_file, session, url_for
+from flask import Flask, abort, flash, g, jsonify, redirect, render_template, request, send_file, session, url_for
+from itsdangerous import BadData
 from supabase import ClientOptions, create_client
-from supabase_auth.errors import AuthApiError
+from supabase_auth.errors import AuthApiError, AuthError, AuthSessionMissingError
+import auth_sessions
 import email_verification
-import account_recovery as recovery
 import business_registry
 import loyalty
 import wallet_pass
@@ -35,14 +36,20 @@ load_dotenv()
 
 
 app = Flask(__name__)
+SHOP_TIMEZONE = ZoneInfo("Europe/Paris")
+JOIN_PATH = "/join/"
 app.config.update(
     SECRET_KEY=os.environ.get("FLASK_SECRET_KEY") or secrets.token_hex(32),
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",
     SESSION_COOKIE_SECURE=os.environ.get("SESSION_COOKIE_SECURE") == "true",
-    PERMANENT_SESSION_LIFETIME=timedelta(hours=1),
+    PERMANENT_SESSION_LIFETIME=timedelta(days=90),
+    PRO_SESSION_LIFETIME=timedelta(days=7),
+    SESSION_REFRESH_EACH_REQUEST=False,
     MAX_CONTENT_LENGTH=16 * 1024,
+    AUTH_CALLBACK_URL=os.environ.get("AUTH_CALLBACK_URL") or "http://127.0.0.1:5001/auth/confirm",
     EMAIL_VERIFICATION_DB=os.environ.get("EMAIL_VERIFICATION_DB") or os.path.join(app.instance_path, "email_verification.sqlite3"),
+    AUTH_SESSION_DB=os.environ.get("AUTH_SESSION_DB"),
     LOYALTY_DB=os.environ.get("LOYALTY_DB") or os.path.join(app.instance_path, "loyalty.sqlite3"),
     PRO_CONTACT_EMAIL=os.environ.get("PRO_CONTACT_EMAIL", "").strip(),
     WALLET_PASS_CERTIFICATE=os.environ.get("WALLET_PASS_CERTIFICATE"),
@@ -53,18 +60,49 @@ app.config.update(
 
 @app.errorhandler(RuntimeError)
 def service_unavailable(error):
-    return render_template("account_recovery.html", error="This service is temporarily unavailable. Please try again later."), 503
+    app.logger.error("Service unavailable", exc_info=error)
+    return render_template("email_auth.html", title="Service unavailable",
+                           message="Please try again later.", back="landing"), 503
 
 
-def auth_client():
+@app.errorhandler(auth_sessions.AuthenticationUnavailable)
+def authentication_unavailable(_error):
+    message = "We couldn’t verify your session right now. Please try again in a moment."
+    if request.endpoint in {"loyalty_scan", "pro_stamp", "loyalty_card"}:
+        body = jsonify(error=message)
+    else:
+        body = render_template("email_auth.html", title="Sign-in unavailable",
+                               message=message, back="landing")
+    return body, 503, {"Cache-Control": "private, no-store", "Retry-After": "3"}
+
+
+def auth_settings():
     url = os.environ.get("SUPABASE_URL")
     key = os.environ.get("SUPABASE_PUBLISHABLE_KEY")
     if not url or not key:
-        raise RuntimeError("SMS login is not available yet. Please try again later.")
+        raise RuntimeError("Email login is temporarily unavailable. Please try again later.")
+    return url.rstrip("/"), key
+
+
+def auth_client():
+    url, key = auth_settings()
     # A separate client per request prevents sharing authentication between users.
     return create_client(url, key, options=ClientOptions(
-        auto_refresh_token=False, persist_session=False,
+        auto_refresh_token=False, persist_session=False, httpx_client=auth_http(),
     )).auth
+
+
+def auth_http():
+    if "auth_http" not in g:
+        g.auth_http = httpx.Client(timeout=5)
+    return g.auth_http
+
+
+@app.teardown_appcontext
+def close_auth_http(_error):
+    client = g.pop("auth_http", None)
+    if client:
+        client.close()
 
 
 @app.before_request
@@ -76,29 +114,12 @@ def protect_forms():
         abort(400)
 
 
-def normalized_phone(value, region="FR"):
-    if region not in phonenumbers.SUPPORTED_REGIONS:
-        raise ValueError("Select a valid country code.")
-    try:
-        phone = phonenumbers.parse(value, region)
-    except phonenumbers.NumberParseException:
-        raise ValueError("Enter a valid international phone number.") from None
-    if not phonenumbers.is_valid_number(phone):
-        raise ValueError("Enter a valid international phone number.")
-    if phone.country_code != phonenumbers.country_code_for_region(region):
-        raise ValueError("The phone number does not match the selected country code.")
-    return phonenumbers.format_number(phone, phonenumbers.PhoneNumberFormat.E164)
-
-
-@app.context_processor
-def phone_countries():
-    names = Locale.parse("en").territories
-    countries = sorted(({
-        "region": region,
-        "name": names.get(region, region),
-        "dial": "+" + str(phonenumbers.country_code_for_region(region)),
-    } for region in phonenumbers.SUPPORTED_REGIONS), key=lambda item: item["name"])
-    return {"phone_countries": countries}
+@app.after_request
+def protect_auth_responses(response):
+    if request.endpoint in {"login", "register", "pro_login", "pro_register", "confirm_email", "join_program"}:
+        response.headers["Cache-Control"] = "private, no-store"
+        response.headers["Referrer-Policy"] = "no-referrer"
+    return response
 
 
 def city_search_key(value):
@@ -140,21 +161,21 @@ def cities():
         return jsonify({"error": str(exc)}), 503
 
 
-def recovery_email(value):
+def normalized_email(value):
     try:
-        return validate_email(value, check_deliverability=False).normalized
+        return validate_email(value, check_deliverability=False).normalized.lower()
     except EmailNotValidError:
-        raise ValueError("Enter a valid recovery email.") from None
+        raise ValueError("Enter a valid email address.") from None
 
 
-def login_rate_limited(phone):
+def login_rate_limited(email):
     now = int(time.time())
     with email_verification.database(app.config["EMAIL_VERIFICATION_DB"]) as connection:
         connection.execute("CREATE TABLE IF NOT EXISTS login_limits (bucket TEXT PRIMARY KEY, started INTEGER NOT NULL, attempts INTEGER NOT NULL)")
         connection.execute("BEGIN IMMEDIATE")
         connection.execute("DELETE FROM login_limits WHERE started <= ?", (now - 600,))
         # Limit account enumeration across browser sessions, without storing raw IPs.
-        for kind, value, maximum in (("phone", phone, 5), ("ip", request.remote_addr or "unknown", 20)):
+        for kind, value, maximum in (("email", email, 5), ("ip", request.remote_addr or "unknown", 20)):
             bucket = hmac.new(app.secret_key.encode(), (kind + value).encode(), hashlib.sha256).hexdigest()
             row = connection.execute("SELECT * FROM login_limits WHERE bucket = ?", (bucket,)).fetchone()
             if row and row["attempts"] >= maximum:
@@ -164,65 +185,37 @@ def login_rate_limited(phone):
     return False
 
 
-def phone_form(register=False, pro=False):
-    template = "register.html" if register else "login.html"
-    error = None
-    status = 200
-    registration_available = False
-    phone_key = "pro_registration_phone" if pro else "registration_phone"
-    phone_values = request.form if request.method == "POST" else session.pop(phone_key, {}) if register else {}
-    form = {"phone_values": phone_values, "pro": pro, "contact_email": app.config["PRO_CONTACT_EMAIL"]}
-    if request.method == "POST":
-        session.pop("pending_phone", None)
-        session.pop("pending_register", None)
-        session.pop("pending_pro", None)
-        session.pop("pending_pro_registration", None)
-        session.pop("pro_registration_draft", None)
-        try:
-            phone = normalized_phone(request.form.get("phone", "").strip(),
-                                     request.form.get("country", "FR"))
-            options = {"should_create_user": register}
-            if not register and login_rate_limited(phone):
-                return render_template(template, error="Too many attempts. Please try again in 10 minutes.",
-                                       **form), 429
-            if register:
-                code = request.form.get("city_code", "")
-                if not re.fullmatch(r"[0-9A-Z]{5}", code):
-                    raise ValueError("Select a city from the list.")
-                city = french_cities().get(code)
-                if not city:
-                    raise ValueError("Select a city from the list.")
-                metadata = {"city": city["nom"], "city_code": city["code"]}
-                email = request.form.get("recovery_email", "").strip()
-                if email:
-                    metadata["recovery_email"] = recovery_email(email)
-                options["data"] = metadata
-            auth_client().sign_in_with_otp({"phone": phone, "options": options})
-            session["pending_phone"] = phone
-            session["pending_register"] = register
-            if pro:
-                session["pending_pro"] = True
-            return redirect(url_for("verify_code"))
-        except AuthApiError as exc:
-            if not register and exc.code == "otp_disabled":
-                error, status = "No account found with this number.", 400
-                registration_available = True
-                session[phone_key] = {"phone": request.form.get("phone", "").strip(),
-                                      "country": request.form.get("country", "FR")}
-            else:
-                error, status = "Unable to send a code. Please try again later.", 502
-        except ValueError as exc:
-            error, status = str(exc), 400
-        except RuntimeError as exc:
-            error, status = str(exc), 503
-        except Exception:
-            error, status = "Unable to send a code. Please try again later.", 502
-    return render_template(template, **form, error=error, registration_available=registration_available), status
-
-
 @app.get("/")
 def landing():
     return render_template("landing.html", contact_email=app.config["PRO_CONTACT_EMAIL"])
+
+
+def enrollment_url(code):
+    callback = urlsplit(app.config["AUTH_CALLBACK_URL"])
+    return urlunsplit((callback.scheme, callback.netloc, JOIN_PATH + code, "", ""))
+
+
+def enrollment_payload(value):
+    if value.startswith(loyalty.QR_PREFIX):
+        return value
+    try:
+        path = urlsplit(value).path
+    except ValueError:
+        return ""
+    if not path.startswith(JOIN_PATH):
+        return ""
+    code = path.removeprefix(JOIN_PATH)
+    if re.fullmatch(loyalty.PROGRAM_CODE_PATTERN, code) and value == enrollment_url(code):
+        return loyalty.QR_PREFIX + code
+    return ""
+
+
+@app.route(JOIN_PATH + "<code>", methods=["GET", "POST"])
+def join_program(code):
+    program = loyalty.public_program(app.config["LOYALTY_DB"], code)
+    if program is None:
+        abort(404)
+    return email_form(register=True, join=program)
 
 
 @app.route("/home")
@@ -230,16 +223,27 @@ def home():
     user = authenticated_user()
     if not user:
         return redirect(url_for("login"))
-    name = user_display_name(user)
-    if not name:
-        return redirect(url_for("choose_name"))
-    cards = [with_wallet_url(card) for card in loyalty.cards_for(app.config["LOYALTY_DB"], user.id)]
-    return render_template("home.html", display_name=name, cards=cards)
+    if not customer_profile_complete(user):
+        return redirect(url_for("account"))
+    path = app.config["LOYALTY_DB"]
+    initial_card = None
+    if pending_code := session.get("join_code"):
+        card = loyalty.enroll(path, user.id, loyalty.QR_PREFIX + pending_code)
+        session.pop("join_code", None)
+        if card:
+            initial_card = card["id"]
+    cards = [with_card_urls(card) for card in loyalty.cards_for(path, user.id)]
+    return render_template(
+        "home.html", display_name=user_display_name(user),
+        initial_card=initial_card,
+        cards=[card for card in cards if not card["archived_at"]],
+        archived_cards=[card for card in cards if card["archived_at"]],
+    ), {"Cache-Control": "private, no-store"}
 
 
 @app.route("/pro", methods=["GET", "POST"])
 def pro_dashboard():
-    user = authenticated_user()
+    user = authenticated_user(pro=True)
     if not user:
         return redirect(url_for("pro_login"))
     path = app.config["LOYALTY_DB"]
@@ -284,18 +288,81 @@ def pro_dashboard():
 
 @app.get("/pro/qr.png")
 def pro_qr():
-    user = authenticated_user()
+    user = authenticated_user(pro=True)
     if not user:
         return redirect(url_for("pro_login"))
     program = loyalty.merchant_program(app.config["LOYALTY_DB"], user.id)
     if program is None:
         abort(404)
-    return qr_response(loyalty.QR_PREFIX + program["code"], "sogra-qr.png")
+    return qr_response(enrollment_url(program["code"]), "sogra-qr.png")
+
+
+@app.post("/pro/stamps")
+def pro_stamp():
+    user = authenticated_user(pro=True)
+    if not user:
+        return jsonify(error="Sign in to SOGRA Pro to add a stamp."), 401
+    payload = request.form.get("qr", "").strip()
+    path = app.config["LOYALTY_DB"]
+    if payload.startswith(loyalty.REWARD_QR_PREFIX):
+        result = loyalty.redeem_reward(path, user.id, payload)
+        if result is None:
+            return jsonify(error="Scan a reward QR code for your loyalty program."), 404
+        return jsonify(kind="reward", **result)
+    scan_id = request.form.get("scan_id", "")
+    if not re.fullmatch(r"[0-9a-f]{32}", scan_id):
+        return jsonify(error="This scan could not be saved. Start a new scan."), 400
+    card = loyalty.stamp_member_card(path, user.id, payload, scan_id)
+    if card is None:
+        return jsonify(error="Scan a customer card for your loyalty program."), 404
+    return jsonify(stamps=card["stamps"], stamp_goal=card["stamp_goal"], added=card["added"])
+
+
+@app.get("/pro/rewards")
+def pro_rewards():
+    user = authenticated_user(pro=True)
+    if not user:
+        return redirect(url_for("pro_login"))
+    path = app.config["LOYALTY_DB"]
+    if loyalty.merchant_program(path, user.id) is None:
+        return redirect(url_for("pro_dashboard"))
+    today = datetime.now(SHOP_TIMEZONE).date()
+    try:
+        selected = date.fromisoformat(request.args.get("date", today.isoformat()))
+        if not 2000 <= selected.year < 9999:
+            raise ValueError
+    except ValueError:
+        selected = today
+    period = "month" if request.args.get("period") == "month" else "week"
+    if period == "month":
+        first = selected.replace(day=1)
+        end = (first.replace(day=28) + timedelta(days=4)).replace(day=1)
+    else:
+        first = selected - timedelta(days=selected.weekday())
+        end = first + timedelta(days=7)
+    start_utc, end_utc = (
+        datetime(day.year, day.month, day.day, tzinfo=SHOP_TIMEZONE).astimezone(timezone.utc)
+        .isoformat(timespec="seconds")
+        for day in (first, end)
+    )
+    records = loyalty.rewards_given(path, user.id, start_utc, end_utc)
+    stamps = loyalty.stamp_activity(path, user.id, start_utc, end_utc)
+    counts = Counter(record["reward"] or "Loyalty reward" for record in records)
+    for record in records:
+        local = datetime.fromisoformat(record["recorded_at"]).astimezone(SHOP_TIMEZONE)
+        record["display_time"] = local.strftime("%d %b %Y, %H:%M")
+    for stamp in stamps:
+        local = datetime.fromisoformat(stamp["stamped_at"]).astimezone(SHOP_TIMEZONE)
+        stamp["display_time"] = local.strftime("%d %b %Y, %H:%M")
+    return render_template(
+        "pro_rewards.html", records=records, counts=counts.most_common(), stamps=stamps,
+        period=period, selected=selected, first=first, last=end - timedelta(days=1),
+    ), {"Cache-Control": "private, no-store"}
 
 
 @app.get("/pro/wallet-test.pkpass")
 def pro_wallet_test():
-    user = authenticated_user()
+    user = authenticated_user(pro=True)
     if not user:
         return redirect(url_for("pro_login"))
     program = loyalty.merchant_program(app.config["LOYALTY_DB"], user.id)
@@ -324,9 +391,15 @@ def loyalty_stamp_strip(goal):
     return send_file(BytesIO(wallet_pass.stamp_strip(goal, 2)), mimetype="image/png", max_age=3600)
 
 
-def with_wallet_url(card):
+def with_card_urls(card):
+    card_id = UUID(hex=card["id"])
+    archived = bool(card["archived_at"])
+    reward_ready = bool(card.pop("reward_code")) and not archived
+    card["details_url"] = url_for("loyalty_card", card_id=card_id)
+    card["qr_url"] = url_for("loyalty_member_qr", card_id=card_id) if not archived and not reward_ready else None
+    card["reward_qr_url"] = url_for("loyalty_reward_qr", card_id=card_id) if reward_ready else None
     card["wallet_url"] = (
-        url_for("loyalty_wallet", card_id=UUID(hex=card["id"])) if wallet_pass.configured(app.config) else None
+        url_for("loyalty_wallet", card_id=card_id) if not archived and wallet_pass.configured(app.config) else None
     )
     return card
 
@@ -336,12 +409,47 @@ def loyalty_scan():
     user = authenticated_user()
     if not user:
         return jsonify(error="Your session has expired. Sign in again to add a card."), 401
-    if not user_display_name(user):
-        return jsonify(error="Finish setting up your profile before adding a card."), 403
-    card = loyalty.enroll(app.config["LOYALTY_DB"], user.id, request.form.get("qr", "").strip())
+    if not customer_profile_complete(user):
+        return jsonify(error="Complete your profile before adding a card."), 403
+    payload = enrollment_payload(request.form.get("qr", "").strip())
+    card = loyalty.enroll(app.config["LOYALTY_DB"], user.id, payload)
     if card is None:
         return jsonify(error="This QR code does not match a SOGRA loyalty program."), 400
-    return jsonify(with_wallet_url(card))
+    return jsonify(with_card_urls(card))
+
+
+@app.get("/loyalty/cards/<uuid:card_id>")
+def loyalty_card(card_id):
+    user = authenticated_user()
+    if not user:
+        return jsonify(error="Sign in again to view your card."), 401
+    path = app.config["LOYALTY_DB"]
+    card = loyalty.owned_card(path, user.id, card_id.hex)
+    if card is None:
+        abort(404)
+    if card["archived_at"]:
+        next_card = loyalty.replacement_card(path, user.id, card_id.hex)
+        if next_card:
+            card["next_card"] = with_card_urls(next_card)
+    return jsonify(with_card_urls(card)), {"Cache-Control": "private, no-store"}
+
+
+@app.get("/loyalty/cards/<uuid:card_id>/qr.png")
+def loyalty_member_qr(card_id):
+    user = authenticated_user()
+    card = loyalty.owned_card(app.config["LOYALTY_DB"], user.id, card_id.hex) if user else None
+    if card is None or card["archived_at"] or card["reward_code"]:
+        abort(404)
+    return qr_response(loyalty.MEMBER_QR_PREFIX + card_id.hex, "sogra-member-qr.png")
+
+
+@app.get("/loyalty/cards/<uuid:card_id>/reward.png")
+def loyalty_reward_qr(card_id):
+    user = authenticated_user()
+    card = loyalty.owned_card(app.config["LOYALTY_DB"], user.id, card_id.hex) if user else None
+    if card is None or card["archived_at"] or not card["reward_code"]:
+        abort(404)
+    return qr_response(loyalty.REWARD_QR_PREFIX + card["reward_code"], "sogra-reward-qr.png")
 
 
 @app.get("/loyalty/cards/<uuid:card_id>.pkpass")
@@ -350,7 +458,7 @@ def loyalty_wallet(card_id):
     if not user:
         return redirect(url_for("login"))
     card = loyalty.owned_card(app.config["LOYALTY_DB"], user.id, card_id.hex)
-    if card is None:
+    if card is None or card["archived_at"]:
         abort(404)
     return wallet_response(card)
 
@@ -380,7 +488,8 @@ def issue_loyalty_qr(slug, name, output):
     name = name.strip()
     if not valid_program_name(name):
         raise click.BadParameter("Enter a program name between 1 and 80 characters.", param_hint="name")
-    payload = loyalty.program_qr(app.config["LOYALTY_DB"], slug, name)
+    code = loyalty.program_qr(app.config["LOYALTY_DB"], slug, name).removeprefix(loyalty.QR_PREFIX)
+    payload = enrollment_url(code)
     if output:
         segno.make(payload, micro=False).save(str(output), kind="png", scale=10)
     click.echo(payload)
@@ -390,27 +499,116 @@ def valid_program_name(name):
     return 1 <= len(name) <= 80 and not any(unicodedata.category(c).startswith("C") for c in name)
 
 
-def authenticated_user():
-    token = session.get("access_token")
-    if not token:
+def verified_email(user):
+    if user and user.email and user.email_confirmed_at:
+        return user.email.lower()
+    return None
+
+
+def auth_session_path():
+    return app.config["AUTH_SESSION_DB"] or Path(
+        app.config["EMAIL_VERIFICATION_DB"],
+    ).with_name("auth_sessions.sqlite3")
+
+
+def create_auth_session(access_token, refresh_token, *, pro=False, session_id=None):
+    now = int(time.time())
+    pro_expiry = now + int(app.config["PRO_SESSION_LIFETIME"].total_seconds())
+    expiry = pro_expiry if pro else now + int(app.permanent_session_lifetime.total_seconds())
+    return auth_sessions.create(
+        auth_session_path(), access_token, refresh_token, expires_at=expiry,
+        pro_expires_at=pro_expiry, session_id=session_id,
+    )
+
+
+def browser_session_id():
+    session_id = session.get("auth_session_id")
+    if session_id:
+        return session_id
+    access_token = session.get("access_token")
+    refresh_token = session.get("refresh_token")
+    if not (access_token and refresh_token):
         return None
+    # Apply the previous one-hour cookie limit before accepting a legacy session.
+    signer = app.session_interface.get_signing_serializer(app)
     try:
-        user = auth_client().get_user(token).user
-        if not user:
-            raise ValueError("Invalid session")
-        cutoff = recovery.revoked_at(app.config["EMAIL_VERIFICATION_DB"], user.id)
-        if session.get("recovery_version") != cutoff:
-            raise ValueError("Session revoked after recovery")
-        if cutoff is not None:
-            # Decode only after Supabase has authenticated this token.
-            payload = token.split(".")[1]
-            claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
-            if claims.get("iat", 0) <= cutoff:
-                raise ValueError("Session revoked after recovery")
-        return user
-    except Exception:
-        session.clear()
+        signer.loads(request.cookies[app.config["SESSION_COOKIE_NAME"]], max_age=3600)
+    except (BadData, KeyError):
+        session.pop("access_token", None)
+        session.pop("refresh_token", None)
+        session.pop("verified_pro_registration", None)
         return None
+    legacy_id = "legacy-" + hmac.new(app.secret_key.encode(), refresh_token.encode(), hashlib.sha256).hexdigest()
+    session_id = create_auth_session(access_token, refresh_token, session_id=legacy_id)
+    session.pop("access_token", None)
+    session.pop("refresh_token", None)
+    session["auth_session_id"] = session_id
+    session.permanent = True
+    return session_id
+
+
+def user_from_access_token(token):
+    try:
+        response = auth_client().get_user(token)
+        return response.user if response else None
+    except AuthApiError as error:
+        if error.status in (401, 403) or error.code in {"bad_jwt", "session_not_found", "session_expired"}:
+            return None
+        raise auth_sessions.AuthenticationUnavailable() from None
+    except (AuthError, httpx.HTTPError) as error:
+        raise auth_sessions.AuthenticationUnavailable() from error
+
+
+def refresh_tokens(refresh_token):
+    try:
+        result = auth_client().refresh_session(refresh_token)
+    except AuthSessionMissingError:
+        return None
+    except AuthApiError as error:
+        if error.status in (401, 403) or error.code in {
+            "refresh_token_not_found", "refresh_token_already_used", "session_not_found",
+            "session_expired", "user_not_found", "user_banned",
+        }:
+            return None
+        raise auth_sessions.AuthenticationUnavailable() from None
+    except (AuthError, httpx.HTTPError) as error:
+        raise auth_sessions.AuthenticationUnavailable() from error
+    if not result.session or not result.session.access_token or not result.session.refresh_token:
+        raise auth_sessions.AuthenticationUnavailable()
+    return result.session.access_token, result.session.refresh_token
+
+
+def authenticated_user(*, pro=False):
+    session_id = browser_session_id()
+    if not session_id:
+        return None
+    path = auth_session_path()
+    record = auth_sessions.get(path, session_id)
+    if record and pro and record["pro_expires_at"] <= time.time():
+        return None
+    if record:
+        user = user_from_access_token(record["access_token"])
+        if user is None:
+            record = auth_sessions.renew(path, record, refresh_tokens)
+            user = user_from_access_token(record["access_token"]) if record else None
+        if verified_email(user):
+            g.access_token = record["access_token"]
+            return user
+        if record:
+            auth_sessions.revoke(path, session_id)
+    session.pop("auth_session_id", None)
+    session.pop("verified_pro_registration", None)
+    return None
+
+
+def update_customer_metadata(access_token, changes):
+    url, key = auth_settings()
+    response = auth_http().put(
+        f"{url}/auth/v1/user",
+        headers={"apikey": key, "Authorization": f"Bearer {access_token}"},
+        json={"data": changes},
+    )
+    response.raise_for_status()
 
 
 def user_display_name(user):
@@ -418,32 +616,11 @@ def user_display_name(user):
     return name.strip() if isinstance(name, str) else ""
 
 
-@app.route("/choose-name", methods=["GET", "POST"])
-def choose_name():
-    user = authenticated_user()
-    if not user:
-        return redirect(url_for("login"))
-    if user_display_name(user):
-        return redirect(url_for("home"))
-    error = None
-    status = 200
-    if request.method == "POST":
-        name = " ".join(request.form.get("display_name", "").split())
-        if not name or len(name) > 40 or any(unicodedata.category(c).startswith("C") for c in name):
-            error, status = "Choose a name between 1 and 40 characters.", 400
-        elif not session.get("refresh_token"):
-            return redirect(url_for("login"))
-        else:
-            try:
-                auth = auth_client()
-                auth.set_session(session["access_token"], session["refresh_token"])
-                result = auth.update_user({"data": {"display_name": name}})
-                if not result.user or user_display_name(result.user) != name:
-                    raise ValueError("Name was not saved")
-                return redirect(url_for("home"))
-            except Exception:
-                error, status = "Unable to save your name. Please try again.", 502
-    return render_template("choose_name.html", error=error), status
+def customer_profile_complete(user):
+    metadata = user.user_metadata or {}
+    return metadata.get("customer_profile_completed") is True or bool(
+        user_display_name(user) and metadata.get("city") and metadata.get("city_code")
+    )
 
 
 @app.get("/preview/home")
@@ -488,105 +665,44 @@ def account():
     if not user:
         return redirect(url_for("login"))
     metadata = user.user_metadata or {}
+    setup = not customer_profile_complete(user)
     profile = {
         "display_name": user_display_name(user),
         "city": metadata.get("city") or "",
         "city_code": metadata.get("city_code") or "",
-        "recovery_email": metadata.get("recovery_email") or "",
-        "phone": "+" + user.phone.lstrip("+") if user.phone else "",
+        "email": verified_email(user),
     }
-    error = None
-    status = 200
+    error, status = None, 200
     if request.method == "POST":
-        for field in ("display_name", "city", "city_code", "recovery_email"):
+        for field in ("display_name", "city", "city_code"):
             profile[field] = request.form.get(field, "").strip()
         try:
             name = " ".join(profile["display_name"].split())
-            if not name or len(name) > 40 or any(unicodedata.category(c).startswith("C") for c in name):
-                raise ValueError("Choose a name between 1 and 40 characters.")
+            if setup and not name:
+                raise ValueError("Enter the name you’d like us to use.")
+            if len(name) > 40 or any(unicodedata.category(c).startswith("C") for c in name):
+                raise ValueError("Enter a display name of up to 40 characters.")
             code = profile["city_code"]
-            if not re.fullmatch(r"[0-9A-Z]{5}", code):
-                raise ValueError("Select a city from the list.")
-            city = french_cities().get(code)
-            if not city:
-                raise ValueError("Select a city from the list.")
-            email = recovery_email(profile["recovery_email"]) if profile["recovery_email"] else None
-            if not session.get("refresh_token"):
-                return redirect(url_for("login"))
-            auth = auth_client()
-            auth.set_session(session["access_token"], session["refresh_token"])
-            result = auth.update_user({"data": {
-                "display_name": name, "city": city["nom"], "city_code": code,
-                "recovery_email": email,
-            }})
-            if not result.user:
-                raise RuntimeError("Unable to save your account. Please try again.")
-            if email != (metadata.get("recovery_email") or None):
-                email_verification.invalidate(app.config["EMAIL_VERIFICATION_DB"], user.id)
-                if email:
-                    # The profile is already saved; delivery failures belong to verification.
-                    try:
-                        email_verification.send_code(app.config["EMAIL_VERIFICATION_DB"], app.secret_key, user.id, email)
-                    except ValueError as exc:
-                        return render_template("verify_email.html", email=email, error=str(exc)), 429
-                    except RuntimeError as exc:
-                        return render_template("verify_email.html", email=email, error="Your account was saved. " + str(exc)), 503
-                    return redirect(url_for("verify_recovery_email"))
-            return redirect(url_for("home"))
+            if setup or code or profile["city"]:
+                if not re.fullmatch(r"[0-9A-Z]{5}", code):
+                    raise ValueError("Select a city from the list.")
+                city = french_cities().get(code)
+                if not city:
+                    raise ValueError("Select a city from the list.")
+                profile["city"] = city["nom"]
+            changes = {
+                "display_name": name, "city": profile["city"], "city_code": code,
+                "customer_profile_completed": True,
+            }
+            update_customer_metadata(g.access_token, changes)
+            return redirect(url_for("home"), code=303)
         except ValueError as exc:
             error, status = str(exc), 400
         except RuntimeError as exc:
             error, status = str(exc), 503
         except Exception:
             error, status = "Unable to save your account. Please try again.", 502
-    verified = bool(profile["recovery_email"]) and email_verification.is_verified(
-        app.config["EMAIL_VERIFICATION_DB"], user.id, profile["recovery_email"])
-    return render_template("account.html", profile=profile, error=error, email_verified=verified,
-                           saved_email=metadata.get("recovery_email") or ""), status
-
-
-@app.route("/account/email-verification", methods=["GET", "POST"])
-def verify_recovery_email():
-    user = authenticated_user()
-    if not user:
-        return redirect(url_for("login"))
-    email = (user.user_metadata or {}).get("recovery_email")
-    if not email:
-        return redirect(url_for("account"))
-    email = recovery_email(email)
-    path = app.config["EMAIL_VERIFICATION_DB"]
-    if email_verification.is_verified(path, user.id, email):
-        return redirect(url_for("account"))
-    error = None
-    status = 200
-    if request.method == "POST":
-        code = request.form.get("code", "").strip()
-        # Invalid formats also count as attempts; the code is checked only on the server.
-        if email_verification.verify_code(path, app.secret_key, user.id, email, code):
-            return redirect(url_for("account"))
-        error, status = "Invalid or expired code. Please try again or request a new code.", 400
-    return render_template("verify_email.html", email=email, error=error), status
-
-
-@app.post("/account/email-verification/send")
-def send_recovery_email_code():
-    user = authenticated_user()
-    if not user:
-        return redirect(url_for("login"))
-    email = (user.user_metadata or {}).get("recovery_email")
-    if not email:
-        return redirect(url_for("account"))
-    try:
-        email = recovery_email(email)
-        path = app.config["EMAIL_VERIFICATION_DB"]
-        if email_verification.is_verified(path, user.id, email):
-            return redirect(url_for("account"))
-        email_verification.send_code(path, app.secret_key, user.id, email)
-        return redirect(url_for("verify_recovery_email"))
-    except ValueError as exc:
-        return render_template("verify_email.html", email=email, error=str(exc)), 429
-    except RuntimeError as exc:
-        return render_template("verify_email.html", email=email, error=str(exc)), 503
+    return render_template("account.html", profile=profile, setup=setup, error=error), status
 
 
 @app.get("/preview/account")
@@ -594,241 +710,162 @@ def preview_account():
     if not app.debug:
         abort(404)
     return render_template("account.html", preview=True, profile={
-        "display_name": "Alex", "phone": "+33612345678", "city": "Paris",
-        "city_code": "75056", "recovery_email": "",
+        "display_name": "Alex", "city": "Paris", "city_code": "75056", "email": "alex@example.com",
     })
 
 
-@app.get("/preview/choose-name")
-def preview_choose_name():
-    if not app.debug:
-        abort(404)
-    return render_template("choose_name.html")
+def request_email_link(email, *, register, verifier):
+    url, key = auth_settings()
+    # The pinned Python SDK's sign_in_with_otp omits the email PKCE challenge.
+    digest = hashlib.sha256(verifier.encode("ascii")).digest()
+    challenge = base64.urlsafe_b64encode(digest).decode("ascii").rstrip("=")
+    return httpx.post(
+        f"{url}/auth/v1/otp",
+        headers={"apikey": key},
+        params={"redirect_to": app.config["AUTH_CALLBACK_URL"]},
+        json={
+            "email": email,
+            "create_user": register,
+            "code_challenge": challenge,
+            "code_challenge_method": "s256",
+        },
+        timeout=10,
+    )
+
+
+def email_form(*, register=False, pro=False, join=None):
+    user = authenticated_user(pro=pro)
+    email = verified_email(user) if user else request.form.get("email", "").strip()
+    registering_pro = pro and register
+    path = app.config["LOYALTY_DB"]
+    profile = loyalty.merchant_profile(path, user.id) if user and registering_pro else None
+    destination = "pro_dashboard" if pro else "home"
+    if join and user and request.method == "POST":
+        session["join_code"] = join["code"]
+        return redirect(url_for("home"), code=303)
+    if user and not join and (not registering_pro or (profile and profile["email"])):
+        return redirect(url_for(destination))
+    siret = profile["siret"] if profile else request.form.get("siret", "").strip()
+    page = {
+        "pro": pro, "register": register, "signed_in": bool(user), "email": email[:254],
+        "siret": siret[:32], "siret_locked": bool(profile), "contact_email": app.config["PRO_CONTACT_EMAIL"],
+        "join": join,
+    }
+    error, status = None, 200
+    if request.method == "POST":
+        try:
+            email = normalized_email(email)
+            if login_rate_limited(email):
+                return render_template("email_auth.html", **page,
+                                       error="Too many attempts. Please try again in 10 minutes."), 429
+            establishment = business_registry.verify_siret(siret) if registering_pro else None
+            if user:
+                loyalty.save_merchant_profile(path, user.id, email, establishment)
+                return redirect(url_for(destination), code=303)
+
+            verifier = secrets.token_urlsafe(48)
+            response = request_email_link(email, register=register, verifier=verifier)
+            if not response.is_success:
+                try:
+                    code = response.json().get("error_code")
+                except (ValueError, AttributeError):
+                    code = None
+                if response.status_code == 429:
+                    return render_template("email_auth.html", **page,
+                                           error="Too many email requests. Please try again later."), 429
+                if register or code not in {"otp_disabled", "user_not_found"}:
+                    response.raise_for_status()
+            session.permanent = True
+            session["email_auth"] = {
+                "email": email, "verifier": verifier, "pro": pro,
+                "establishment": establishment, "expires": int(time.time()) + 3600,
+                "join_code": join["code"] if join else None,
+            }
+            return render_template("email_auth.html", **page, sent=True, establishment=establishment)
+        except ValueError as exc:
+            error, status = str(exc), 400
+        except RuntimeError as exc:
+            error, status = str(exc), 503
+        except httpx.HTTPError:
+            error, status = "Unable to send a link. Please try again later.", 502
+    return render_template("email_auth.html", **page, error=error), status
 
 
 @app.route("/login", methods=["GET", "POST"])
 def login():
-    return phone_form()
+    return email_form()
 
 
 @app.route("/register", methods=["GET", "POST"])
 def register():
-    return phone_form(register=True)
+    return email_form(register=True)
 
 
 @app.route("/pro/login", methods=["GET", "POST"])
 def pro_login():
-    return phone_form(pro=True)
+    return email_form(pro=True)
 
 
 @app.route("/pro/register", methods=["GET", "POST"])
 def pro_register():
-    user = authenticated_user()
-    session.setdefault("csrf_token", secrets.token_urlsafe(32))
-    owner = str(user.id) if user else None
-    profile = loyalty.merchant_profile(app.config["LOYALTY_DB"], user.id) if user else None
-    if profile and profile["email"]:
-        return redirect(url_for("pro_dashboard"))
-    draft = session.get("pro_registration_draft") or session.get("pending_pro_registration") or {}
-    values = draft.get("values", {}) if draft.get("owner") == owner else {}
-    error, field, status = None, None, 200
-    if request.method == "POST":
-        session.pop("pro_registration_draft", None)
-        values = {
-            "phone": request.form.get("phone", "").strip()[:30],
-            "country": request.form.get("country", "FR")[:2],
-            "email": request.form.get("email", "").strip()[:254],
-            "siret": request.form.get("siret", "")[:32],
-        }
+    return email_form(pro=True, register=True)
+
+
+@app.get("/auth/confirm")
+def confirm_email():
+    pending = session.get("email_auth")
+    code = request.args.get("code")
+    join_code = pending.get("join_code") if pending else None
+    back = "join_program" if join_code else "pro_login" if pending and pending["pro"] else "login"
+    if pending and code and pending["expires"] > time.time():
         try:
-            field = "phone"
-            phone = None if user else normalized_phone(request.form.get("phone", "").strip(), values["country"])
-            field = "email"
-            email = validate_email(request.form.get("email", "").strip(), check_deliverability=False).normalized
-            field = None
-            if login_rate_limited(phone or f"pro:{owner}"):
-                error, status = "Too many attempts. Please try again in 10 minutes.", 429
-            else:
-                field = "siret"
-                establishment = business_registry.verify_siret(profile["siret"] if profile else request.form.get("siret", ""))
-                values.update(email=email, siret=establishment["siret"])
-                session["pro_registration_draft"] = {
-                    "id": secrets.token_urlsafe(18), "owner": owner, "phone": phone, "email": email,
-                    "establishment": establishment, "values": values,
-                }
-                return redirect(url_for("pro_register_confirm"), code=303)
-        except EmailNotValidError:
-            error, status = "Enter a valid professional email address.", 400
-        except ValueError as exc:
-            error, status = str(exc), 400
-        except RuntimeError as exc:
-            error, status = str(exc), 503
-    return render_template("pro_register.html", signed_in=bool(user), values=values, profile=profile,
-                           error=error, field=field, contact_email=app.config["PRO_CONTACT_EMAIL"]), status, {
-        "Cache-Control": "private, no-store",
-    }
-
-
-@app.route("/pro/register/confirm", methods=["GET", "POST"])
-def pro_register_confirm():
-    draft = session.get("pro_registration_draft")
-    if draft is None:
-        return redirect(url_for("pro_register"))
-    user = authenticated_user()
-    if draft["owner"] != (str(user.id) if user else None):
-        session.pop("pro_registration_draft", None)
-        return redirect(url_for("pro_register"))
-    error, status = None, 200
-    if request.method == "POST":
-        if request.form.get("draft_id") != draft["id"]:
-            return redirect(url_for("pro_register_confirm"), code=303)
-        if user:
-            loyalty.save_merchant_profile(app.config["LOYALTY_DB"], user.id, draft["email"], draft["establishment"])
-            session.pop("pro_registration_draft", None)
-            return redirect(url_for("pro_dashboard"), code=303)
-        try:
-            auth_client().sign_in_with_otp({"phone": draft["phone"], "options": {"should_create_user": True}})
-        except Exception:
-            error, status = "Unable to send a code. Please try again later.", 502
-        else:
-            session.pop("pro_registration_draft", None)
-            session.update(pending_phone=draft["phone"], pending_register=True, pending_pro=True,
-                           pending_pro_registration=draft)
-            return redirect(url_for("verify_code"), code=303)
-    return render_template("pro_register_confirm.html", draft=draft, signed_in=bool(user), error=error), status, {
-        "Cache-Control": "private, no-store",
-    }
-
-
-@app.route("/verify-code", methods=["GET", "POST"])
-def verify_code():
-    phone = session.get("pending_phone")
-    if not phone:
-        return redirect(url_for("login"))
-    pro = bool(session.get("pending_pro"))
-    retry_endpoint = "register" if session.get("pending_register") else "login"
-    if pro:
-        retry_endpoint = "pro_" + retry_endpoint
-    error = None
-    status = 200
-    if request.method == "POST":
-        code = request.form.get("code", "").strip()
-        if not re.fullmatch(r"[0-9]{6}", code):
-            error, status = "Enter the 6-digit verification code.", 400
-        else:
-            try:
-                result = auth_client().verify_otp({"phone": phone, "token": code, "type": "sms"})
-                if not result.session or not result.user:
-                    raise ValueError("Invalid code")
-                registration = session.get("pending_pro_registration") if pro and session.get("pending_register") else None
-                session.clear()
-                session.permanent = True
-                session["access_token"] = result.session.access_token
-                session["refresh_token"] = result.session.refresh_token
-                session["recovery_version"] = recovery.revoked_at(app.config["EMAIL_VERIFICATION_DB"], result.user.id)
-                if pro:
-                    if registration and registration["phone"] == phone:
-                        profile = {"email": registration["email"], "establishment": registration["establishment"]}
-                        try:
-                            loyalty.save_merchant_profile(app.config["LOYALTY_DB"], result.user.id, **profile)
-                        except (OSError, sqlite3.Error):
-                            app.logger.exception("Unable to save verified Pro registration")
-                            session["verified_pro_registration"] = profile
-                    return redirect(url_for("pro_dashboard"))
-                return redirect(url_for("home" if user_display_name(result.user) else "choose_name"))
-            except RuntimeError as exc:
-                error, status = str(exc), 503
-            except Exception:
-                error, status = "This code is invalid or expired. Please try again.", 400
-    return render_template("verify_code.html", phone=phone, error=error, pro=pro,
-                           retry_endpoint=retry_endpoint), status
-
-
-@app.route("/account-recovery", methods=["GET", "POST"])
-def account_recovery():
-    error = None
-    status = 200
-    if request.method == "POST":
-        try:
-            email = recovery_email(request.form.get("recovery_email", "").strip())
-            if not recovery.configured():
-                raise RuntimeError("Account recovery is not available yet. Please try again later.")
-            session["recovery_token"] = recovery.start(
-                app.config["EMAIL_VERIFICATION_DB"], app.secret_key, email, request.remote_addr or "unknown")
-            return redirect(url_for("recovery_email_code"))
-        except ValueError as exc:
-            error, status = str(exc), 400
-        except Exception:
-            error, status = "Account recovery is not available yet. Please try again later.", 503
-    return render_template("account_recovery.html", error=error), status
-
-
-@app.route("/account-recovery/email-code", methods=["GET", "POST"])
-def recovery_email_code():
-    token = session.get("recovery_token")
-    if not token:
-        return redirect(url_for("account_recovery"))
-    error = None
-    if request.method == "POST":
-        if recovery.verify_email(app.config["EMAIL_VERIFICATION_DB"], app.secret_key, token,
-                                 request.form.get("code", "").strip()):
-            return redirect(url_for("recovery_phone"))
-        error = "Invalid or expired code. Please try again or start again."
-    return render_template("recovery_step.html", step="email", error=error), 400 if error else 200
-
-
-@app.route("/account-recovery/phone", methods=["GET", "POST"])
-def recovery_phone():
-    token = session.get("recovery_token", "")
-    path = app.config["EMAIL_VERIFICATION_DB"]
-    if not recovery.get_request(path, token, "phone") and not recovery.get_request(path, token, "sms"):
-        return redirect(url_for("account_recovery"))
-    error = None
-    status = 200
-    if request.method == "POST":
-        try:
-            phone = normalized_phone(request.form.get("phone", "").strip(), request.form.get("country", "FR"))
-            recovery.send_sms(path, token, phone)
-            return redirect(url_for("recovery_sms_code"))
-        except ValueError as exc:
-            error, status = str(exc), 400
-        except RuntimeError as exc:
-            error, status = str(exc), 503
-    return render_template("recovery_step.html", step="phone", error=error), status
-
-
-@app.route("/account-recovery/sms-code", methods=["GET", "POST"])
-def recovery_sms_code():
-    token = session.get("recovery_token", "")
-    path = app.config["EMAIL_VERIFICATION_DB"]
-    pending = recovery.get_request(path, token, "sms")
-    if not pending:
-        return redirect(url_for("account_recovery"))
-    error = None
-    if request.method == "POST":
-        if recovery.finish(path, token, request.form.get("code", "").strip()):
+            result = auth_client().exchange_code_for_session({
+                "auth_code": code, "code_verifier": pending["verifier"],
+            })
+        except (AuthError, httpx.HTTPError, RuntimeError):
+            result = None
+        if result and result.session and verified_email(result.user) == pending["email"]:
+            previous = browser_session_id()
+            session_id = create_auth_session(
+                result.session.access_token, result.session.refresh_token, pro=pending["pro"],
+            )
+            auth_sessions.revoke(auth_session_path(), previous)
             session.clear()
-            return redirect(url_for("recovery_complete"))
-        error = "Unable to confirm this number. Check the code or start again."
-    return render_template("recovery_step.html", step="sms", phone=pending["phone"], error=error), 400 if error else 200
-
-
-@app.get("/account-recovery/complete")
-def recovery_complete():
-    return render_template("recovery_step.html", step="complete")
+            session.permanent = True
+            session["auth_session_id"] = session_id
+            if join_code:
+                session["join_code"] = join_code
+            if establishment := pending["establishment"]:
+                try:
+                    loyalty.save_merchant_profile(
+                        app.config["LOYALTY_DB"], result.user.id, pending["email"], establishment,
+                    )
+                except sqlite3.OperationalError:
+                    # The link is already consumed. Retry the profile write on the dashboard.
+                    session["verified_pro_registration"] = {
+                        "email": pending["email"], "establishment": establishment,
+                    }
+            return redirect(url_for("pro_dashboard" if pending["pro"] else "home"))
+    return render_template(
+        "email_auth.html", title="This link couldn’t sign you in",
+        message="Open the latest email in the browser where you requested the link, or request a new link.",
+        back=back, back_args={"code": join_code} if join_code else {},
+    ), 400
 
 
 @app.post("/logout")
 def logout():
+    auth_sessions.revoke(auth_session_path(), browser_session_id())
     session.clear()
     return redirect(url_for("login"))
 
 
 @app.post("/pro/logout")
 def pro_logout():
+    auth_sessions.revoke(auth_session_path(), browser_session_id())
     session.clear()
     return redirect(url_for("pro_login"))
 
 
 if __name__ == "__main__":
-    app.run(debug=True)
+    app.run(port=5001, debug=True)

@@ -1,0 +1,16 @@
+<div data-qr-scanner>
+  <input type="hidden" data-qr-csrf value="{{ session.csrf_token }}">
+  <div class="loyalty-camera" aria-hidden="true">
+    <video autoplay muted playsinline></video>
+    <span class="loyalty-scan-frame"></span>
+  </div>
+  <p class="loyalty-scan-status" data-qr-status role="status"></p>
+  <div class="loyalty-scan-actions">
+    <button class="loyalty-text-button" data-qr-retry type="button" hidden>Try camera again</button>
+    <button class="loyalty-text-button" data-qr-photo-button type="button">Use a QR image</button>
+    <input data-qr-photo type="file" accept="image/*" hidden>
+  </div>
+  {% if preview and show_demo_qr %}
+  <a class="loyalty-demo-link" href="{{ url_for('preview_loyalty_qr') }}" target="_blank" rel="noopener">Open the demo QR code</a>
+  {% endif %}
+</div>

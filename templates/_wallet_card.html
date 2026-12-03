@@ -1,25 +1,22 @@
 {% set wallet_card = wallet_card | default({}) %}
-<div class="wallet-card" data-wallet-card data-strip-url="{{ url_for('loyalty_stamp_strip', goal=0) | replace('0.png', '') }}">
+{% set stamps = wallet_card.stamps or 0 %}
+<div class="wallet-card" data-wallet-card>
   <div class="wallet-card-header">
     <div class="wallet-card-brand">
-      <img src="{{ url_for('static', filename='wallet/icon@2x.png') }}" alt="" width="34" height="34">
       <strong data-wallet-name>{{ wallet_card.name or 'Your business' }}</strong>
     </div>
     <div class="wallet-card-progress">
       <span>Stamps</span>
-      <strong data-wallet-progress>0 / {{ wallet_card.stamp_goal or '–' }}</strong>
+      <strong data-wallet-progress aria-live="polite">{{ stamps }} / {{ wallet_card.stamp_goal or '–' }}</strong>
     </div>
   </div>
-  <img class="wallet-card-strip" data-wallet-strip alt="" width="375" height="144"
-       {% if wallet_card.stamp_goal %}src="{{ url_for('loyalty_stamp_strip', goal=wallet_card.stamp_goal) }}"{% endif %}>
+  <ol class="wallet-card-stamps" data-wallet-stamps aria-hidden="true">
+    {% for position in range(wallet_card.stamp_goal or 0) %}
+    <li{% if position < stamps %} class="stamped"{% endif %}></li>
+    {% endfor %}
+  </ol>
   <div class="wallet-card-reward" data-wallet-reward {% if not wallet_card.reward %}hidden{% endif %}>
     <span>Reward</span>
     <strong data-wallet-reward-text>{{ wallet_card.reward or '' }}</strong>
   </div>
-  {% if show_member_qr %}
-  <div class="wallet-card-qr" aria-hidden="true">
-    <span class="wallet-card-qr-mark"></span>
-    <span>Member QR</span>
-  </div>
-  {% endif %}
 </div>

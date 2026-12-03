@@ -1,0 +1,12 @@
+<li>
+  <button class="loyalty-card-row" type="button" data-card-id="{{ card.id }}"
+          data-wallet-url="{{ card.wallet_url or '' }}" data-qr-url="{{ card.qr_url or '' }}"
+          data-reward-qr-url="{{ card.reward_qr_url or '' }}" data-details-url="{{ card.details_url or '' }}"
+          data-archived-at="{{ card.archived_at or '' }}" data-reward="{{ card.reward }}"
+          data-stamps="{{ card.stamps }}" data-stamp-goal="{{ card.stamp_goal }}"
+          aria-haspopup="dialog" aria-controls="loyalty-dialog">
+    <span class="loyalty-card-icon" aria-hidden="true"></span>
+    <span class="loyalty-card-name">{{ card.name }}</span>
+    <span class="loyalty-card-count">{% if card.archived_at %}Collected{% elif card.reward_qr_url %}Reward ready{% else %}{{ card.stamps }} / {{ card.stamp_goal }}{% endif %}</span>
+  </button>
+</li>

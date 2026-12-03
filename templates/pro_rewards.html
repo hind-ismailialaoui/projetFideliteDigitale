@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SOGRA Pro — Rewards</title>
+  <link rel="icon" href="{{ url_for('static', filename='SOGRA.svg') }}" type="image/svg+xml">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='site.css') }}">
+</head>
+<body class="sogra-site sogra-pro">
+  <header class="site-header">
+    <div class="site-container site-header-inner">
+      <a class="site-brand" href="{{ url_for('pro_dashboard') }}">
+        <img src="{{ url_for('static', filename='SOGRA.svg') }}" alt="" width="40" height="40"> SOGRA Pro
+      </a>
+      <a href="{{ url_for('pro_dashboard') }}">Loyalty card</a>
+    </div>
+  </header>
+  <main class="site-container pro-card-editor">
+    <header class="pro-editor-heading">
+      <div>
+        <h1>Rewards given</h1>
+        <p>{{ first.strftime('%d %b %Y') }} – {{ last.strftime('%d %b %Y') }}</p>
+      </div>
+    </header>
+    <form class="pro-reward-filter" method="get" action="{{ url_for('pro_rewards') }}">
+      <label>Period
+        <select name="period">
+          <option value="week" {% if period == 'week' %}selected{% endif %}>Week</option>
+          <option value="month" {% if period == 'month' %}selected{% endif %}>Month</option>
+        </select>
+      </label>
+      <label>Date in that period
+        <input type="date" name="date" value="{{ selected.isoformat() }}">
+      </label>
+      <button class="site-button" type="submit">Show activity</button>
+    </form>
+
+    {% if records %}
+    <div class="pro-reward-sections">
+      <section class="pro-panel">
+        <h2>Totals by reward</h2>
+        <table class="pro-reward-table">
+          <thead><tr><th scope="col">Reward</th><th scope="col">Given</th></tr></thead>
+          <tbody>
+            {% for reward, count in counts %}
+            <tr><td>{{ reward }}</td><td>{{ count }}</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </section>
+      <section class="pro-panel">
+        <h2>Redemptions</h2>
+        <table class="pro-reward-table">
+          <thead><tr><th scope="col">Reward</th><th scope="col">Recorded at (Paris time)</th></tr></thead>
+          <tbody>
+            {% for record in records %}
+            <tr><td>{{ record.reward or 'Loyalty reward' }}</td>
+                <td><time datetime="{{ record.recorded_at }}">{{ record.display_time }}</time></td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </section>
+    </div>
+    {% else %}
+    <p class="pro-panel">No rewards were recorded in this period.</p>
+    {% endif %}
+    <section class="pro-panel pro-stamp-history">
+      <h2>Stamps recorded</h2>
+      {% if stamps %}
+      <p>{{ stamps[0].total }} {{ 'stamp' if stamps[0].total == 1 else 'stamps' }} in this period{% if stamps[0].total > stamps|length %}. Showing the latest {{ stamps|length }}{% endif %}.</p>
+      <table class="pro-reward-table">
+        <thead><tr><th scope="col">Recorded at (Paris time)</th></tr></thead>
+        <tbody>
+          {% for stamp in stamps %}
+          <tr><td><time datetime="{{ stamp.stamped_at }}">{{ stamp.display_time }}</time></td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% else %}
+      <p>No dated stamps in this period.</p>
+      {% endif %}
+    </section>
+  </main>
+</body>
+</html>

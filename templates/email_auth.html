@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  {% set heading = title or ('Check your email' if sent else
+    (join.name if join else 'Register for SOGRA Pro' if register and pro else 'SOGRA Pro Login' if pro else
+    'Register' if register else 'Login')) %}
+  <title>SOGRA — {{ heading }}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='site.css') }}">
+</head>
+<body class="sogra-access">
+  <main class="auth-page">
+    <section class="auth-shell{% if establishment %} pro-confirm-shell{% endif %}">
+      <a href="{{ url_for('landing') }}" aria-label="SOGRA home">
+        <img class="brand-logo" src="{{ url_for('static', filename='SOGRA.svg') }}" alt="SOGRA">
+      </a>
+      <h1>{{ heading }}</h1>
+      {% if message %}
+      <p class="auth-note">{{ message }}</p>
+      <a class="site-button" href="{{ url_for(back, **(back_args | default({}))) }}">Continue</a>
+      {% elif sent %}
+      <p class="auth-note">
+        {% if register %}We sent a sign-in link to{% else %}If this email has an account, we sent a sign-in link to{% endif %}
+        <strong class="auth-recipient">{{ email }}</strong>. Open it in this browser.
+      </p>
+      {% if establishment %}
+      <section class="pro-panel pro-confirm-card" aria-labelledby="establishment-title">
+        <h2 id="establishment-title">{{ establishment.trade_name or establishment.name or 'Registered establishment' }}</h2>
+        <p class="auth-note">Check these business details before opening the link.</p>
+        <dl class="pro-confirm-details">
+          {% if establishment.trade_name and establishment.name and establishment.trade_name != establishment.name %}
+          <div><dt>Legal name</dt><dd>{{ establishment.name }}</dd></div>
+          {% endif %}
+          {% if establishment.address %}
+          <div><dt>Address</dt><dd>{{ establishment.address }}</dd></div>
+          {% elif establishment.city or establishment.postal_code %}
+          <div><dt>Location</dt><dd>{{ establishment.postal_code or '' }} {{ establishment.city }}</dd></div>
+          {% endif %}
+          <div><dt>SIRET</dt><dd>{{ establishment.siret }}</dd></div>
+          <div><dt>SIREN</dt><dd>{{ establishment.siren }}</dd></div>
+          <div><dt>Status</dt><dd>Active</dd></div>
+          {% if establishment.activity %}<div><dt>Activity (NAF)</dt><dd>{{ establishment.activity }}</dd></div>{% endif %}
+          {% if establishment.creation_date %}<div><dt>Registered since</dt><dd><time datetime="{{ establishment.creation_date }}">{{ establishment.creation_date }}</time></dd></div>{% endif %}
+          {% if establishment.head_office is not none %}<div><dt>Establishment</dt><dd>{{ 'Head office' if establishment.head_office else 'Branch' }}</dd></div>{% endif %}
+        </dl>
+      </section>
+      {% endif %}
+      <p class="switch-page"><a href="{{ url_for(request.endpoint, **request.view_args) }}">{{ 'Edit details' if establishment else 'Use another email' }}</a></p>
+      {% else %}
+      {% if join %}
+      <p class="auth-note">Collect {{ join.stamp_goal }} {{ 'stamp' if join.stamp_goal == 1 else 'stamps' }}{% if join.reward %} to earn {{ join.reward }}{% endif %}.</p>
+      {% endif %}
+      <form class="auth-card" action="{{ url_for(request.endpoint, **request.view_args) }}" method="POST">
+        <input type="hidden" name="csrf_token" value="{{ session.csrf_token }}">
+        {% if error %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
+        {% if not (join and signed_in) %}
+        <div class="field">
+          <label for="email">{{ 'Professional email' if pro and register else 'Email address' }}</label>
+          <input id="email" name="email" type="email" autocomplete="email" placeholder="you@example.com"
+                 maxlength="254" value="{{ email }}" {% if signed_in %}readonly{% else %}required{% endif %}>
+        </div>
+        {% endif %}
+        {% if pro and register %}
+        <div class="field">
+          <label for="siret">SIRET number</label>
+          <input id="siret" name="siret" inputmode="numeric" spellcheck="false" maxlength="32"
+                 value="{{ siret }}" aria-describedby="siret-help" {% if siret_locked %}readonly{% else %}required{% endif %}>
+          <p id="siret-help" class="field-help">Your establishment’s 14-digit number in the French business register.</p>
+        </div>
+        {% endif %}
+        <button type="submit">{{ 'Add loyalty card' if join and signed_in else 'Register business' if signed_in else 'Send sign-in link' }}</button>
+      </form>
+      {% if not signed_in and not join %}
+      <p class="switch-page">
+        {% if register %}Already registered? <a href="{{ url_for('pro_login' if pro else 'login') }}">Login</a>
+        {% else %}New here? <a href="{{ url_for('pro_register' if pro else 'register') }}">Register</a>{% endif %}
+      </p>
+      {% endif %}
+      {% endif %}
+      <p class="switch-page"><a href="{{ url_for('pro_dashboard' if signed_in else 'landing') }}">Back to SOGRA</a>{% if pro and contact_email %} · <a href="mailto:{{ contact_email }}">Contact us</a>{% endif %}</p>
+    </section>
+  </main>
+</body>
+</html>

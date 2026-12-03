@@ -1,9 +1,7 @@
 Flask
 supabase==2.31.0
-phonenumbers==9.0.16
 email-validator==2.3.0
 python-dotenv==1.1.1
-Babel==2.17.0
 httpx==0.28.1
 cryptography==50.0.2
 segno==1.6.6

@@ -1,15 +1,3 @@
-.sogra-site,
-.pro-auth {
-  --site-paper: #fbf7f0;
-  --site-ink: #29201e;
-  --site-muted: #655752;
-  --site-line: #e6d7cb;
-  --site-action: #542a39;
-  --site-white: #fffdfa;
-  background: var(--site-paper);
-  color: var(--site-ink);
-}
-
 .site-container {
   width: min(100% - 3rem, 72rem);
   margin-inline: auto;
@@ -88,10 +76,6 @@
   cursor: pointer;
 }
 
-.site-button:hover {
-  background: #72384e;
-}
-
 .site-button-small {
   min-height: 2.75rem;
   padding-inline: 1rem;
@@ -115,6 +99,7 @@
 }
 
 .sogra-landing,
+.sogra-pro,
 .sogra-access {
   --site-paper: #fff;
   --site-ink: #191919;
@@ -151,12 +136,16 @@
 }
 
 .sogra-landing .site-button,
+.sogra-pro .site-button,
+.sogra-access .site-button,
 .sogra-access .auth-card button[type="submit"] {
   border-radius: 999px;
   background: var(--site-action);
 }
 
 .sogra-landing .site-button:hover,
+.sogra-pro .site-button:hover,
+.sogra-access .site-button:hover,
 .sogra-access .auth-card button[type="submit"]:hover {
   background: #373737;
 }
@@ -320,11 +309,10 @@
   max-width: 16ch;
   margin: 0;
   overflow-wrap: anywhere;
-  font-family: Georgia, "Times New Roman", serif;
-  font-size: clamp(2.75rem, 5.6vw, 5.35rem);
-  font-weight: 500;
-  letter-spacing: -0.065em;
-  line-height: 0.98;
+  font-size: clamp(2rem, 5vw, 3.25rem);
+  font-weight: 680;
+  letter-spacing: -0.045em;
+  line-height: 1.08;
 }
 
 .pro-establishment {
@@ -355,7 +343,6 @@
   border: 1px solid var(--site-line);
   border-radius: 1rem;
   background: var(--site-white);
-  box-shadow: 0 1rem 2rem rgb(73 35 35 / 6%);
 }
 
 .pro-panel h2 {
@@ -393,7 +380,7 @@
   width: 100%;
   min-height: 2.85rem;
   padding: 0.6rem 0.75rem;
-  border: 1px solid #a89489;
+  border: 1px solid #ccc;
   border-radius: 0.5rem;
   background: white;
   color: inherit;
@@ -412,6 +399,7 @@
 }
 
 .pro-card-editor {
+  max-width: 62rem;
   padding-block: clamp(1.75rem, 5vw, 3.75rem) 3.5rem;
 }
 
@@ -426,34 +414,25 @@
 
 .pro-editor-heading h1 {
   margin: 0;
-  font-family: Georgia, "Times New Roman", serif;
-  font-size: clamp(2.9rem, 6vw, 4.8rem);
-  font-weight: 500;
-  line-height: 1;
-  letter-spacing: -0.06em;
+  font-size: clamp(2rem, 5vw, 3.25rem);
+  font-weight: 680;
+  line-height: 1.08;
+  letter-spacing: -0.045em;
 }
 
 .pro-editor-heading p,
-.pro-wallet-stage > p,
 .pro-shop-qr p {
   margin: 0.65rem 0 0;
   color: var(--site-muted);
   line-height: 1.5;
 }
 
-.pro-editor-heading > a {
-  min-height: 2.75rem;
-  display: inline-flex;
-  align-items: center;
-}
-
 .pro-save-status {
   margin: 0 0 1rem;
   padding: 0.65rem 0.9rem;
-  border: 1px solid #bac9b6;
+  border: 1px solid var(--site-line);
   border-radius: 0.65rem;
-  background: #e9f0e6;
-  color: #314730;
+  background: #f7f7f7;
 }
 
 .pro-editor-grid {
@@ -495,11 +474,11 @@
 }
 
 .pro-stamp-stepper button:hover:enabled {
-  background: #f0ded9;
+  background: #efefef;
 }
 
 .pro-stamp-stepper button:disabled {
-  color: #9d8b83;
+  color: #9d9d9d;
   cursor: default;
 }
 
@@ -531,10 +510,11 @@
 }
 
 .pro-wallet-stage {
+  align-self: start;
   padding: clamp(1.15rem, 3vw, 2rem);
-  border: 1px solid #e6c4be;
+  border: 1px solid var(--site-line);
   border-radius: 1rem;
-  background: radial-gradient(ellipse at 85% 0%, #f9dbcd, #edced1 65%, #e3bac6 100%);
+  background: #f7f7f7;
 }
 
 .pro-wallet-stage h2,
@@ -547,7 +527,73 @@
 .pro-wallet-stage .wallet-card {
   width: min(100%, 22rem);
   margin: 1.25rem auto 0;
-  box-shadow: 0 1.1rem 2.2rem rgb(64 31 55 / 25%);
+}
+
+.pro-stamp-result p {
+  margin: 0 0 1.1rem;
+  color: var(--site-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.pro-reward-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.75rem 1rem;
+  margin-bottom: 1.25rem;
+}
+
+.pro-reward-filter label {
+  display: grid;
+  gap: 0.35rem;
+  font-size: 0.9rem;
+  font-weight: 650;
+}
+
+.pro-reward-filter input,
+.pro-reward-filter select {
+  min-height: 3rem;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid #ccc;
+  border-radius: 0.55rem;
+  background: white;
+  color: inherit;
+  font: inherit;
+  font-weight: 400;
+}
+
+.pro-reward-sections {
+  display: grid;
+  gap: 1rem;
+}
+
+.pro-stamp-history {
+  margin-top: 1rem;
+}
+
+.pro-stamp-history .pro-reward-table :is(th, td):last-child {
+  text-align: left;
+}
+
+.pro-reward-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+  text-align: left;
+}
+
+.pro-reward-table th,
+.pro-reward-table td {
+  padding: 0.65rem 0.5rem 0.65rem 0;
+  border-bottom: 1px solid var(--site-line);
+  overflow-wrap: anywhere;
+  vertical-align: top;
+}
+
+.pro-reward-table :is(th, td):last-child {
+  padding-right: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 
 .pro-wallet-test {
@@ -594,56 +640,10 @@
   margin-top: 0.7rem;
 }
 
-.pro-auth .auth-shell {
-  max-width: 22rem;
-}
-
-.pro-auth .auth-shell h1 {
-  margin-bottom: 0.75rem;
-  color: var(--site-ink);
-  font-family: Georgia, "Times New Roman", serif;
-  font-size: 2rem;
-  font-weight: 500;
-}
-
-.pro-auth .auth-card {
-  background: var(--site-white);
-  border-color: var(--site-line);
-}
-
-.pro-auth .auth-card button[type="submit"] {
-  background: var(--site-action);
-}
-
-.pro-auth-note {
+.auth-note {
   margin: 0 auto 1.2rem;
   color: var(--site-muted);
   line-height: 1.5;
-}
-
-.pro-registration .auth-card button[type="submit"] {
-  min-height: 2.75rem;
-  font-size: 1rem;
-}
-
-.pro-registration .field label,
-.pro-registration .switch-page {
-  font-size: 0.875rem;
-}
-
-.pro-registration .field input,
-.pro-registration .field select {
-  min-height: 2.75rem;
-  font-size: 1rem;
-}
-
-.pro-registration .field-help {
-  color: var(--site-muted);
-  font-size: 0.8125rem;
-}
-
-.pro-registration .pro-confirm-shell {
-  max-width: 33rem;
 }
 
 .pro-confirm-card {
@@ -677,21 +677,8 @@
   overflow-wrap: anywhere;
 }
 
-.pro-confirm-details .pro-confirm-contact {
-  padding-top: 0.75rem;
-  border-top: 1px solid var(--site-line);
-}
-
-.pro-confirm-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.75rem 1.2rem;
-  margin-top: 1.5rem;
-}
-
-.pro-confirm-actions .form-error {
-  flex-basis: 100%;
+.auth-recipient {
+  overflow-wrap: anywhere;
 }
 
 .sogra-access .auth-shell {
@@ -732,10 +719,6 @@
 .sogra-access .field-help {
   color: var(--site-muted);
   font-size: 0.8125rem;
-}
-
-.sogra-access .pro-confirm-actions .site-button:hover {
-  background: #373737;
 }
 
 @media (max-width: 760px) {

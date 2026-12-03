@@ -400,6 +400,25 @@ a {
   overflow-wrap: anywhere;
 }
 
+.loyalty-card-count {
+  margin-left: auto;
+  color: #595959;
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.loyalty-archive {
+  margin-top: 1.5rem;
+}
+
+.loyalty-archive summary {
+  width: fit-content;
+  margin-bottom: 0.6rem;
+  color: #595959;
+  cursor: pointer;
+}
+
 .loyalty-dialog {
   width: min(420px, calc(100% - 32px));
   max-height: calc(100% - 32px);
@@ -493,7 +512,7 @@ a {
 .wallet-card {
   overflow: hidden;
   border-radius: 1.1rem;
-  background: #2c1b2f;
+  background: #191919;
   color: white;
 }
 
@@ -506,17 +525,9 @@ a {
 }
 
 .wallet-card-brand {
-  display: flex;
-  align-items: center;
-  gap: 0.65rem;
-  font-size: 1rem;
+  font-size: 1.1rem;
   line-height: 1.25;
   overflow-wrap: anywhere;
-}
-
-.wallet-card-brand img {
-  flex: none;
-  border-radius: 0.42rem;
 }
 
 .wallet-card-progress {
@@ -528,49 +539,86 @@ a {
 .wallet-card-reward span {
   display: block;
   margin-bottom: 0.3rem;
-  color: #eec9bc;
+  color: #c9c9c9;
   font-size: 0.75rem;
   font-weight: 650;
   letter-spacing: 0.055em;
   text-transform: uppercase;
 }
 
-.wallet-card-strip {
-  display: block;
-  width: 100%;
-  height: auto;
+.wallet-card-stamps {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0.5rem;
+  margin: 0;
+  padding: 1rem 1.1rem;
+  list-style: none;
+}
+
+.wallet-card-stamps li {
+  display: grid;
+  aspect-ratio: 1;
+  place-items: center;
+  border: 1px dashed #8a8a8a;
+  border-radius: 0.55rem;
+}
+
+.wallet-card-stamps .stamped {
+  border-color: #fff;
+  background: #fff;
+  color: #191919;
+}
+
+.wallet-card-stamps .stamped::after {
+  content: "✓";
+  font-size: 1.2rem;
+  font-weight: 750;
 }
 
 .wallet-card-reward {
   padding: 0.8rem 1.1rem 1rem;
-  border-top: 1px solid rgb(238 201 188 / 18%);
+  border-top: 1px solid rgb(255 255 255 / 18%);
   overflow-wrap: anywhere;
 }
 
-.wallet-card-qr {
+.loyalty-member-qr {
   display: grid;
   justify-items: center;
-  gap: 0.4rem;
-  padding: 0.75rem 1.1rem 1.1rem;
-  color: #eec9bc;
-  font-size: 0.75rem;
+  gap: 0.5rem;
+  margin: 0.8rem 0 0;
+  padding: 0.45rem 0 0.75rem;
+  border: 1px solid #e5e5e5;
+  border-radius: 0.85rem;
+  color: #595959;
+  font-size: 0.85rem;
+  text-align: center;
 }
 
-.wallet-card-qr-mark {
-  display: grid;
-  width: 3.9rem;
-  height: 3.9rem;
-  place-items: center;
-  border-radius: 0.5rem;
-  background: #fff9f4;
+.loyalty-member-qr img {
+  display: block;
 }
 
-.wallet-card-qr-mark::before {
-  width: 1.9rem;
-  height: 1.9rem;
-  border: 0.2rem dashed #7b627c;
-  border-radius: 0.3rem;
-  content: "";
+.loyalty-reward-summary {
+  margin-bottom: 0.85rem;
+}
+
+.loyalty-reward-summary p {
+  margin: 0.25rem 0;
+  overflow-wrap: anywhere;
+}
+
+[data-reward-name] {
+  font-size: 1.25rem;
+  font-weight: 700;
+}
+
+[data-reward-message] {
+  color: #595959;
+}
+
+.loyalty-new-cycle {
+  margin-top: 0.85rem;
+  cursor: pointer;
 }
 
 .loyalty-wallet-actions {
@@ -682,6 +730,35 @@ a {
 .account-form input[readonly] {
   background: #f4f5f4; /* Identifie visuellement le numéro non modifiable. */
   color: var(--muted); /* Couleur du numéro en lecture seule. */
+}
+
+.city-options {
+  max-height: 12rem;
+  overflow: auto;
+  margin: 0.4rem 0 0;
+  padding: 0.25rem;
+  border: 1px solid var(--border);
+  border-radius: 0.55rem;
+  list-style: none;
+}
+
+.city-options button {
+  width: 100%;
+  min-height: 2.65rem;
+  height: auto;
+  padding: 0.55rem;
+  border: 0;
+  border-radius: 0.35rem;
+  background: white;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.city-options button:hover,
+.city-options button:focus-visible {
+  background: #f4f4f4;
 }
 
 /* Email et coche : le statut reste dans une colonne fixe, sans couvrir le texte. */

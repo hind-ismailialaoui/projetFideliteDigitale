@@ -1,328 +1,393 @@
-import unittest
+import base64
+import hashlib
 import tempfile
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier, Event
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
+
+import httpx
 from supabase_auth.errors import AuthApiError
 
-from app import app, normalized_phone
-from verified_email_fake import install_store
-import verified_emails
+from app import app, auth_session_path, request_email_link
+import auth_sessions
+import loyalty
 
 
 class AuthTests(unittest.TestCase):
+    EMAIL = 'alex@example.org'
+    CALLBACK = 'http://127.0.0.1:5001/auth/confirm'
+
     def setUp(self):
-        install_store(self)
-        sender = patch('email_verification.send_email')
-        self.email_sender = sender.start()
-        self.addCleanup(sender.stop)
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
+        self.database = Path(temporary.name) / 'loyalty.sqlite3'
         config = patch.dict(app.config, {
-            'EMAIL_VERIFICATION_DB': str(Path(temporary.name) / 'emails.sqlite3'),
-            'LOYALTY_DB': str(Path(temporary.name) / 'loyalty.sqlite3'),
             'TESTING': True,
+            'DEBUG': False,
+            'AUTH_CALLBACK_URL': self.CALLBACK,
+            'LOYALTY_DB': self.database,
+            'EMAIL_VERIFICATION_DB': str(Path(temporary.name) / 'emails.sqlite3'),
         })
         config.start()
         self.addCleanup(config.stop)
-        directory = patch('app.french_cities', return_value={
-            '75056': {'code': '75056', 'nom': 'Paris', 'codesPostaux': ['75001']},
-            '69123': {'code': '69123', 'nom': 'Lyon', 'codesPostaux': ['69001']},
-        })
-        directory.start()
-        self.addCleanup(directory.stop)
         self.client = app.test_client()
-        self.client.get('/login')
-        with self.client.session_transaction() as session:
-            self.csrf = session['csrf_token']
-
-    def post(self, path, **data):
-        return self.client.post(path, data={'csrf_token': self.csrf, **data})
-
-    @patch('app.auth_client')
-    def test_login_does_not_create_user(self, auth):
-        result = self.post('/login', phone='+33 6 12 34 56 78')
-        self.assertEqual(result.location, '/verify-code')
-        auth.return_value.sign_in_with_otp.assert_called_once_with({
-            'phone': '+33612345678', 'options': {'should_create_user': False},
-        })
-
-    @patch('app.auth_client')
-    def test_unknown_login_offers_register_and_preserves_country_and_phone(self, auth):
-        auth.return_value.sign_in_with_otp.side_effect = AuthApiError('Signups not allowed for otp', 422, 'otp_disabled')
-        result = self.post('/login', phone='079 123 45 67', country='CH')
-        self.assertEqual(result.status_code, 400)
-        self.assertIn(b'No account found with this number.', result.data)
-        self.assertIn(b'href="/register">Register', result.data)
-        register = self.client.get('/register')
-        self.assertIn(b'value="079 123 45 67"', register.data)
-        self.assertIn(b'value="CH" selected', register.data)
-        self.assertNotIn(b'079 123 45 67', self.client.get('/register').data)
-        with self.client.session_transaction() as session:
-            self.assertNotIn('pending_phone', session)
-
-    @patch('app.auth_client')
-    def test_provider_failure_is_not_reported_as_unknown_account(self, auth):
-        auth.return_value.sign_in_with_otp.side_effect = AuthApiError('private provider details', 500, 'sms_send_failed')
-        result = self.post('/login', phone='0612345678')
-        self.assertEqual(result.status_code, 502)
-        self.assertNotIn(b'No account found', result.data)
-        self.assertNotIn(b'private provider details', result.data)
-        result = self.post('/register', phone='0612345678', city_code='75056')
-        self.assertEqual(result.status_code, 502)
-
-    @patch('app.auth_client')
-    def test_login_attempt_limit_is_shared_across_browser_sessions(self, auth):
-        auth.return_value.sign_in_with_otp.side_effect = AuthApiError('Signups not allowed for otp', 422, 'otp_disabled')
-        for _ in range(5):
-            self.assertEqual(self.post('/login', phone='0612345678').status_code, 400)
-        other = app.test_client()
-        other.get('/login')
-        with other.session_transaction() as session:
-            csrf = session['csrf_token']
-        self.assertEqual(other.post('/login', data={'csrf_token': csrf, 'phone': '0612345678'}).status_code, 429)
-        self.assertEqual(auth.return_value.sign_in_with_otp.call_count, 5)
-
-    @patch('app.auth_client')
-    def test_register_only_stores_requested_data(self, auth):
-        result = self.post('/register', phone='06 12 34 56 78', country='FR', city_code='75056',
-                           recovery_email='recovery@example.com')
-        self.assertEqual(result.location, '/verify-code')
-        auth.return_value.sign_in_with_otp.assert_called_once_with({
-            'phone': '+33612345678', 'options': {'should_create_user': True,
-            'data': {'city': 'Paris', 'city_code': '75056', 'recovery_email': 'recovery@example.com'}},
-        })
-
-    @patch('app.auth_client')
-    def test_email_is_optional(self, auth):
-        self.assertEqual(self.post('/register', phone='+33612345678', city_code='75056').status_code, 302)
-        data = auth.return_value.sign_in_with_otp.call_args.args[0]
-        self.assertNotIn('recovery_email', data['options']['data'])
-
-    @patch('app.auth_client')
-    def test_invalid_registration_does_not_send_sms(self, auth):
-        for data in [dict(phone='123', city_code='75056'),
-                     dict(phone='+33612345678', city_code=''),
-                     dict(phone='+33612345678', city_code='99999'),
-                     dict(phone='+33612345678', city_code='75056', recovery_email='bad')]:
-            self.assertEqual(self.post('/register', **data).status_code, 400)
-        auth.assert_not_called()
-
-    def test_national_phone_matches_international_phone(self):
-        self.assertEqual(normalized_phone('06 12 34 56 78', 'FR'), '+33612345678')
-        self.assertEqual(normalized_phone('+33 6 12 34 56 78', 'FR'), '+33612345678')
-        self.assertEqual(normalized_phone('079 123 45 67', 'CH'), '+41791234567')
-        with self.assertRaises(ValueError):
-            normalized_phone('+41791234567', 'FR')
-        with self.assertRaises(ValueError):
-            normalized_phone('0612345678', 'XX')
-
-    @patch('app.auth_client')
-    def test_city_is_canonical_not_free_text(self, auth):
-        result = self.post('/register', phone='0612345678', country='FR',
-                           city_code='75056', city='pArIs')
-        self.assertEqual(result.status_code, 302)
-        self.assertEqual(auth.return_value.sign_in_with_otp.call_args.args[0]['options']['data'],
-                         {'city': 'Paris', 'city_code': '75056'})
-
-    def test_city_search(self):
-        self.assertEqual(self.client.get('/api/cities?q=pa').json[0]['code'], '75056')
-        self.assertEqual(self.client.get('/api/cities?q=690').json[0]['name'], 'Lyon')
-        self.assertEqual(self.client.get('/api/cities?q=unknown').json, [])
-        self.assertEqual(self.client.get('/api/cities?q=p').json, [])
-
-    @patch('app.french_cities', side_effect=RuntimeError('City selection is temporarily unavailable.'))
-    @patch('app.auth_client')
-    def test_city_service_failure_does_not_send_sms(self, auth, cities):
-        result = self.post('/register', phone='0612345678', city_code='75056')
-        self.assertEqual(result.status_code, 503)
-        auth.assert_not_called()
-
-    @patch('app.auth_client')
-    def test_code_verification_protects_home(self, auth):
-        self.assertEqual(self.client.get('/home').location, '/login')
-        self.post('/login', phone='+33612345678')
-        auth.return_value.verify_otp.side_effect = Exception('expired')
-        self.assertEqual(self.post('/verify-code', code='123456').status_code, 400)
-        self.assertEqual(self.client.get('/home').location, '/login')
-        auth.return_value.verify_otp.side_effect = None
-        auth.return_value.verify_otp.return_value = SimpleNamespace(
-            session=SimpleNamespace(access_token='verified-token', refresh_token='refresh-token'),
-            user=SimpleNamespace(id='user', user_metadata={'display_name': 'Alex'}),
+        self.user = SimpleNamespace(
+            id='customer', email=self.EMAIL, email_confirmed_at='2026-01-01', user_metadata={},
         )
-        self.assertEqual(self.post('/verify-code', code='123456').location, '/home')
-        auth.return_value.get_user.return_value = SimpleNamespace(
-            user=SimpleNamespace(id='user', user_metadata={'display_name': 'Alex'}))
-        self.assertEqual(self.client.get('/home').status_code, 200)
-        auth.return_value.get_user.assert_called_once_with('verified-token')
+        self.auth = self.start_patch('app.auth_client').return_value
+        self.update_metadata = self.start_patch('app.update_customer_metadata')
+        self.auth.get_user.return_value = SimpleNamespace(user=self.user)
+        self.auth.exchange_code_for_session.return_value = SimpleNamespace(
+            user=self.user, session=SimpleNamespace(access_token='access', refresh_token='refresh'),
+        )
+        self.send = self.start_patch('app.request_email_link')
+        self.send.return_value = self.provider_response(200)
 
-    @patch('app.auth_client')
-    def test_home_preview_is_development_only(self, auth):
-        with patch.dict(app.config, DEBUG=False):
-            self.assertEqual(self.client.get('/preview/home').status_code, 404)
-        with patch.dict(app.config, DEBUG=True):
-            result = self.client.get('/preview/home')
-            self.assertEqual(result.status_code, 200)
-            self.assertIn(b'Welcome, Alex', result.data)
-            self.assertEqual(self.client.get('/home').location, '/login')
-        auth.assert_not_called()
+    def start_patch(self, target):
+        patcher = patch(target)
+        self.addCleanup(patcher.stop)
+        return patcher.start()
+
+    @staticmethod
+    def provider_response(status, **body):
+        return httpx.Response(status, json=body, request=httpx.Request('POST', 'https://auth.example.org/otp'))
+
+    def post(self, path, client=None, **data):
+        client = client or self.client
+        with client.session_transaction() as session:
+            token = session.setdefault('csrf_token', 'test-csrf-token')
+        return client.post(path, data={'csrf_token': token, **data})
+
+    def test_customer_forms_ask_only_for_email(self):
+        for path in ('/register', '/login', '/pro/login'):
+            form = self.client.get(path).data
+            self.assertIn(b'name="email"', form)
+            for field in ('phone', 'recovery_email', 'city', 'display_name', 'siret', 'password'):
+                self.assertNotIn(f'name="{field}"'.encode(), form)
+        self.assertEqual(self.client.get('/verify-code').status_code, 404)
+        self.assertEqual(self.client.get('/account-recovery').status_code, 404)
+        self.assertEqual(self.client.get('/choose-name').status_code, 404)
+
+    def test_otp_request_sends_the_pkce_challenge_and_return_url(self):
+        with patch('app.auth_settings', return_value=('https://project.supabase.co', 'test-key')):
+            with patch('app.httpx.post') as post:
+                request_email_link(self.EMAIL, register=True, verifier='verifier')
+        challenge = base64.urlsafe_b64encode(hashlib.sha256(b'verifier').digest()).decode().rstrip('=')
+        post.assert_called_once_with(
+            'https://project.supabase.co/auth/v1/otp', headers={'apikey': 'test-key'},
+            params={'redirect_to': self.CALLBACK},
+            json={'email': self.EMAIL, 'create_user': True,
+                  'code_challenge': challenge, 'code_challenge_method': 's256'}, timeout=10,
+        )
+
+    def test_registration_collects_customer_profile_once_before_showing_cards(self):
+        self.assertEqual(self.client.get('/home').location, '/login')
+        response = self.post('/register', email='  Alex@EXAMPLE.org  ')
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b'Check your email', response.data)
+        self.assertIn(b'Open it in this browser', response.data)
+        self.assertEqual(self.send.call_args.args, (self.EMAIL,))
+        self.assertTrue(self.send.call_args.kwargs['register'])
+        verifier = self.send.call_args.kwargs['verifier']
+        self.assertEqual(self.client.get('/home').location, '/login')
+        result = self.client.get('/auth/confirm?code=auth-code&next=https://example.com')
+        self.assertEqual(result.location, '/home')
+        self.assertEqual(result.headers['Referrer-Policy'], 'no-referrer')
+        self.auth.exchange_code_for_session.assert_called_once_with({
+            'auth_code': 'auth-code', 'code_verifier': verifier,
+        })
+        qr = loyalty.program_qr(self.database, 'bakery', 'My Card')
+        self.assertEqual(self.client.get(result.location).location, '/account')
+        setup = self.client.get('/account')
+        self.assertIn(b'Preferred name', setup.data)
+        self.assertIn(b'City of residence', setup.data)
+        self.assertNotIn(b'Sign-in email', setup.data)
+        self.assertEqual(self.post('/loyalty/scan', qr=qr).status_code, 403)
+        self.assertEqual(self.post('/account', city_code='69123').status_code, 400)
+        self.assertEqual(self.post('/account', display_name='Alex', city='Lyon').status_code, 400)
+        self.update_metadata.assert_not_called()
+        lyon = {'code': '69123', 'nom': 'Lyon', 'codesPostaux': ['69001']}
+        with patch('app.french_cities', return_value={'69123': lyon}):
+            self.assertEqual(self.post('/account', display_name=' Alex ', city_code='69123').location, '/home')
+        expected = {'display_name': 'Alex', 'city': 'Lyon', 'city_code': '69123',
+                    'customer_profile_completed': True}
+        self.update_metadata.assert_called_once_with('access', expected)
+        self.user.user_metadata = expected
+        self.assertEqual(self.post('/logout').location, '/login')
+        self.post('/login', email=self.EMAIL)
+        self.assertEqual(self.client.get('/auth/confirm?code=login-code').location, '/home')
+        home = self.client.get('/home')
+        self.assertIn(b'<h1>Welcome, Alex</h1>', home.data)
+        self.assertEqual(home.status_code, 200)
+        self.assertEqual(self.post('/loyalty/scan', qr=qr).json['name'], 'My Card')
+        self.assertEqual(self.client.get('/auth/confirm?code=login-code').status_code, 400)
+        self.assertEqual(self.auth.exchange_code_for_session.call_count, 2)
+
+    def test_shop_link_resumes_after_email_confirmation_and_profile_setup(self):
+        raw_qr = loyalty.program_qr(self.database, 'bakery', 'My Card')
+        code = raw_qr.removeprefix(loyalty.QR_PREFIX)
+        path = f'/join/{code}'
+        landing = self.client.get(path)
+        self.assertIn(b'My Card', landing.data)
+        self.assertIn(b'Send sign-in link', landing.data)
+        self.assertEqual(self.client.get('/join/unknown').status_code, 404)
+        self.assertFalse(loyalty.cards_for(self.database, self.user.id))
+        sent = self.post(path, email=self.EMAIL)
+        self.assertIn(b'Check your email', sent.data)
+        self.assertTrue(self.send.call_args.kwargs['register'])
+        confirm = self.client.get('/auth/confirm?code=auth-code')
+        self.assertEqual(confirm.location, '/home')
+        self.assertEqual(self.client.get('/home').location, '/account')
+        self.assertFalse(loyalty.cards_for(self.database, self.user.id))
+        with patch('app.french_cities', return_value={'69123': {'nom': 'Lyon'}}):
+            self.assertEqual(self.post('/account', display_name='Alex', city_code='69123').location, '/home')
+        self.user.user_metadata = {'customer_profile_completed': True}
+        home = self.client.get('/home')
+        cards = loyalty.cards_for(self.database, self.user.id)
+        self.assertEqual(len(cards), 1)
+        self.assertIn(f'data-initial-card="{cards[0]["id"]}"'.encode(), home.data)
+        self.assertNotIn(b'data-initial-card', self.client.get('/home').data)
+        self.assertIn(b'Add loyalty card', self.client.get(path).data)
+        self.assertEqual(self.post(path).location, '/home')
+        self.assertIn(b'data-initial-card', self.client.get('/home').data)
+        self.assertEqual(len(loyalty.cards_for(self.database, self.user.id)), 1)
+
+    def test_bad_confirmation_keeps_the_link_to_the_shop(self):
+        path = '/join/' + loyalty.program_qr(self.database, 'bakery', 'My Card').removeprefix(loyalty.QR_PREFIX)
+        self.post(path, email=self.EMAIL)
+        response = self.client.get('/auth/confirm')
+        self.assertEqual(response.status_code, 400)
+        self.assertIn(f'href="{path}"'.encode(), response.data)
+
+    def test_login_does_not_create_users_or_disclose_unknown_address(self):
+        known = self.post('/login', email=self.EMAIL)
+        self.assertFalse(self.send.call_args.kwargs['register'])
+        self.send.return_value = self.provider_response(422, error_code='otp_disabled')
+        unknown = self.post('/login', email=self.EMAIL)
+        self.assertEqual(known.status_code, unknown.status_code)
+        self.assertEqual(known.data, unknown.data)
+
+    def test_bad_input_and_csrf_do_not_send_links(self):
+        self.assertEqual(self.client.post('/register', data={'email': self.EMAIL}).status_code, 400)
+        for email in ('', 'bad', self.EMAIL + 'a' * 255):
+            self.assertEqual(self.post('/register', email=email).status_code, 400)
+        self.send.assert_not_called()
+
+    def test_email_errors_are_safe_and_preserve_the_last_working_link(self):
+        self.post('/login', email=self.EMAIL)
+        self.send.return_value = self.provider_response(500, msg='private upstream error')
+        failed = self.post('/register', email='other@example.org')
+        self.assertEqual(failed.status_code, 502)
+        self.assertNotIn(b'private upstream error', failed.data)
+        self.send.return_value = self.provider_response(429)
+        self.assertEqual(self.post('/login', email=self.EMAIL).status_code, 429)
+        self.assertEqual(self.client.get('/auth/confirm?code=auth-code').location, '/home')
+
+    def test_callback_requires_matching_browser_and_verified_email(self):
+        self.post('/login', email=self.EMAIL)
+        other = app.test_client()
+        self.assertEqual(other.get('/auth/confirm?code=auth-code').status_code, 400)
+        self.assertEqual(self.client.get('/auth/confirm').status_code, 400)
+        self.auth.exchange_code_for_session.assert_not_called()
+        self.auth.exchange_code_for_session.side_effect = AuthApiError('Bad code', 400, 'bad_code_verifier')
+        self.assertEqual(self.client.get('/auth/confirm?code=auth-code').status_code, 400)
+        self.auth.exchange_code_for_session.side_effect = None
+        self.user.email_confirmed_at = None
+        self.assertEqual(self.client.get('/auth/confirm?code=auth-code').status_code, 400)
+        self.user.email_confirmed_at = '2026-01-01'
+        self.user.email = 'other@example.org'
+        self.assertEqual(self.client.get('/auth/confirm?code=auth-code').status_code, 400)
+        self.assertEqual(self.client.get('/home').location, '/login')
+
+    def test_expired_pending_link_never_reaches_supabase(self):
+        self.post('/login', email=self.EMAIL)
+        with self.client.session_transaction() as session:
+            session['email_auth'] = {**session['email_auth'], 'expires': 0}
+        self.assertEqual(self.client.get('/auth/confirm?code=auth-code').status_code, 400)
+        self.auth.exchange_code_for_session.assert_not_called()
+
+    def test_email_attempt_limit_is_shared_across_browser_sessions(self):
+        for _ in range(5):
+            self.assertEqual(self.post('/login', email=self.EMAIL).status_code, 200)
+        self.assertEqual(self.post('/register', client=app.test_client(), email=self.EMAIL.upper()).status_code, 429)
+        self.assertEqual(self.send.call_count, 5)
+
+    def test_account_keeps_name_and_city_optional_and_sign_in_email_readonly(self):
+        self.assertEqual(self.client.get('/account').location, '/login')
+        self.user.user_metadata = {'customer_profile_completed': True}
+        self.post('/login', email=self.EMAIL)
+        self.client.get('/auth/confirm?code=auth-code')
+        page = self.client.get('/account')
+        self.assertIn(b'Sign-in email', page.data)
+        self.assertIn(self.EMAIL.encode(), page.data)
+        self.assertEqual(self.post('/account', email='other@example.org').location, '/home')
+        self.update_metadata.assert_called_once_with('access', {
+            'display_name': '', 'city': '', 'city_code': '', 'customer_profile_completed': True,
+        })
+        lyon = {'code': '69123', 'nom': 'Lyon', 'codesPostaux': ['69001']}
+        with patch('app.french_cities', return_value={'69123': lyon}):
+            self.assertEqual(self.client.get('/api/cities?q=69001').json[0]['label'], 'Lyon (69001)')
+            self.assertEqual(self.post('/account', display_name=' Alex ', city='Wrong city', city_code='69123').location, '/home')
+        self.update_metadata.assert_called_with('access', {
+            'display_name': 'Alex', 'city': 'Lyon', 'city_code': '69123', 'customer_profile_completed': True,
+        })
+
+    def sign_in(self, path='/login'):
+        self.user.user_metadata = {'customer_profile_completed': True}
+        self.post(path, email=self.EMAIL)
+        self.client.get('/auth/confirm?code=login-code')
         with self.client.session_transaction() as session:
             self.assertNotIn('access_token', session)
+            self.assertNotIn('refresh_token', session)
+            return session['auth_session_id']
 
-    @patch('app.auth_client')
-    def test_user_without_name_must_choose_one(self, auth):
-        user = SimpleNamespace(id='user', user_metadata={'city': 'Paris', 'city_code': '75056'})
-        auth.return_value.verify_otp.return_value = SimpleNamespace(
-            session=SimpleNamespace(access_token='verified-token', refresh_token='refresh-token'),
-            user=user,
+    def expired_access_token(self, token):
+        if token == 'access':
+            raise AuthApiError('JWT expired', 401, 'bad_jwt')
+        return SimpleNamespace(user=self.user)
+
+    def set_refreshed_tokens(self):
+        self.auth.get_user.side_effect = self.expired_access_token
+        self.auth.refresh_session.return_value = SimpleNamespace(
+            session=SimpleNamespace(access_token='new-access', refresh_token='new-refresh'),
         )
-        self.post('/login', phone='0612345678')
-        self.assertEqual(self.post('/verify-code', code='123456').location, '/choose-name')
-        auth.return_value.get_user.return_value = SimpleNamespace(user=user)
-        self.client.get('/choose-name')
-        with self.client.session_transaction() as session:
-            self.csrf = session['csrf_token']
-        auth.return_value.get_user.return_value = SimpleNamespace(user=user)
-        self.assertEqual(self.client.get('/home').location, '/choose-name')
-        self.assertEqual(self.client.get('/choose-name').status_code, 200)
-        for name in ['', ' ', 'x' * 41, 'Alex\x00']:
-            self.assertEqual(self.post('/choose-name', display_name=name).status_code, 400)
-        auth.return_value.update_user.assert_not_called()
-        auth.return_value.update_user.side_effect = Exception('unavailable')
-        self.assertEqual(self.post('/choose-name', display_name='Alex').status_code, 502)
-        auth.return_value.update_user.side_effect = None
-        named = SimpleNamespace(id='user', user_metadata={**user.user_metadata, 'display_name': 'Alex'})
-        auth.return_value.update_user.return_value = SimpleNamespace(user=named)
-        self.assertEqual(self.post('/choose-name', display_name='  Alex  ').location, '/home')
-        auth.return_value.set_session.assert_called_with('verified-token', 'refresh-token')
-        auth.return_value.update_user.assert_called_with({'data': {'display_name': 'Alex'}})
-        auth.return_value.get_user.return_value = SimpleNamespace(user=named)
-        self.assertIn(b'Welcome, Alex', self.client.get('/home').data)
-        self.assertEqual(self.client.get('/choose-name').location, '/home')
 
-    def test_name_page_requires_login_and_preview_requires_debug(self):
-        self.assertEqual(self.client.get('/choose-name').location, '/login')
-        self.assertEqual(self.post('/choose-name', display_name='Alex').location, '/login')
-        with patch.dict(app.config, DEBUG=False):
-            self.assertEqual(self.client.get('/preview/choose-name').status_code, 404)
+    def test_expired_access_token_refreshes_both_tokens_with_the_same_browser_session(self):
+        session_id = self.sign_in()
+        self.set_refreshed_tokens()
+        self.assertEqual(self.client.get('/home').status_code, 200)
+        self.auth.refresh_session.assert_called_once_with('refresh')
+        with self.client.session_transaction() as session:
+            self.assertEqual(session['auth_session_id'], session_id)
+        record = auth_sessions.get(auth_session_path(), session_id)
+        self.assertEqual((record['access_token'], record['refresh_token']), ('new-access', 'new-refresh'))
+        self.assertEqual(self.client.get('/home').status_code, 200)
+        self.auth.refresh_session.assert_called_once()
+
+    def test_network_failure_preserves_tokens_and_recovers_on_the_next_request(self):
+        session_id = self.sign_in()
+        self.auth.get_user.side_effect = httpx.ConnectError('Supabase temporarily unavailable')
+        outage = self.client.get('/home')
+        self.assertEqual(outage.status_code, 503)
+        self.auth.refresh_session.assert_not_called()
+        with self.client.session_transaction() as session:
+            self.assertEqual(session['auth_session_id'], session_id)
+        self.set_refreshed_tokens()
+        self.auth.refresh_session.side_effect = httpx.ReadTimeout('Temporary network error')
+        response = self.post('/loyalty/scan', qr='invalid')
+        self.assertEqual(response.status_code, 503)
+        self.assertIn('try again', response.json['error'])
+        record = auth_sessions.get(auth_session_path(), session_id)
+        self.assertEqual((record['access_token'], record['refresh_token']), ('access', 'refresh'))
+        self.auth.refresh_session.side_effect = None
+        self.assertEqual(self.client.get('/home').status_code, 200)
+
+    def test_revoked_refresh_token_requires_login(self):
+        session_id = self.sign_in('/pro/login')
+        self.auth.get_user.side_effect = self.expired_access_token
+        self.auth.refresh_session.side_effect = AuthApiError('Revoked', 400, 'refresh_token_not_found')
+        self.assertEqual(self.client.get('/pro').location, '/pro/login')
+        self.assertIsNone(auth_sessions.get(auth_session_path(), session_id))
+        with self.client.session_transaction() as session:
+            self.assertNotIn('auth_session_id', session)
+
+    def test_pro_expires_earlier_even_after_signing_in_as_a_customer(self):
+        session_id = self.sign_in()
+        record = auth_sessions.get(auth_session_path(), session_id)
+        self.assertEqual(record['expires_at'] - record['pro_expires_at'], 83 * 86400)
+        with auth_sessions.database(auth_session_path()) as connection:
+            connection.execute("UPDATE browser_sessions SET pro_expires_at = 0 WHERE id = ?", (session_id,))
+        self.assertEqual(self.client.get('/pro').location, '/pro/login')
+        self.assertEqual(self.client.get('/pro/login').status_code, 200)
+        self.assertEqual(self.client.get('/home').status_code, 200)
+        new_session_id = self.sign_in('/pro/login')
+        self.assertNotEqual(session_id, new_session_id)
+        self.assertIsNone(auth_sessions.get(auth_session_path(), session_id))
+        record = auth_sessions.get(auth_session_path(), new_session_id)
+        self.assertEqual(record['expires_at'], record['pro_expires_at'])
+        with auth_sessions.database(auth_session_path()) as connection:
+            connection.execute("UPDATE browser_sessions SET expires_at = 0 WHERE id = ?", (new_session_id,))
+        self.assertEqual(self.client.get('/home').location, '/login')
+        self.auth.refresh_session.assert_not_called()
+
+    def test_concurrent_requests_refresh_the_same_session_only_once(self):
+        session_id = self.sign_in()
+        cookie = self.client.get_cookie('session').value
+        requests_started = Barrier(2)
+        renewal_started = Event()
+        finish_renewal = Event()
+
+        def verify(token):
+            if token == 'access':
+                requests_started.wait(timeout=3)
+            return self.expired_access_token(token)
+
+        def refresh(_token):
+            renewal_started.set()
+            self.assertTrue(finish_renewal.wait(timeout=3))
+            return SimpleNamespace(session=SimpleNamespace(access_token='new-access', refresh_token='new-refresh'))
+
+        self.auth.get_user.side_effect = verify
+        self.auth.refresh_session.side_effect = refresh
+
+        def open_home():
+            client = app.test_client()
+            client.set_cookie('session', cookie)
+            return client.get('/home').status_code
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            requests = [pool.submit(open_home) for _ in range(2)]
+            self.assertTrue(renewal_started.wait(timeout=3))
+            finish_renewal.set()
+            self.assertEqual([request.result(timeout=5) for request in requests], [200, 200])
+        self.auth.refresh_session.assert_called_once_with('refresh')
+        self.assertEqual(auth_sessions.get(auth_session_path(), session_id)['refresh_token'], 'new-refresh')
+
+    def test_logout_revokes_the_session_even_if_a_refresh_is_in_flight(self):
+        session_id = self.sign_in()
+        cookie = self.client.get_cookie('session').value
+        renewal_started = Event()
+        finish_renewal = Event()
+
+        def refresh(_token):
+            renewal_started.set()
+            self.assertTrue(finish_renewal.wait(timeout=3))
+            return SimpleNamespace(session=SimpleNamespace(access_token='new-access', refresh_token='new-refresh'))
+
+        self.auth.get_user.side_effect = self.expired_access_token
+        self.auth.refresh_session.side_effect = refresh
+        second = app.test_client()
+        second.set_cookie('session', cookie)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            request = pool.submit(second.get, '/home')
+            self.assertTrue(renewal_started.wait(timeout=3))
+            try:
+                self.assertEqual(self.post('/logout').location, '/login')
+            finally:
+                finish_renewal.set()
+            self.assertEqual(request.result(timeout=5).location, '/login')
+        self.assertIsNone(auth_sessions.get(auth_session_path(), session_id))
+
+    def test_legacy_cookie_migrates_once_and_cannot_reopen_a_logged_out_session(self):
+        self.user.user_metadata = {'customer_profile_completed': True}
+        with self.client.session_transaction() as session:
+            session.update(access_token='access', refresh_token='refresh', _permanent=True)
+        previous_cookie = self.client.get_cookie('session').value
+        self.assertEqual(self.client.get('/home').status_code, 200)
+        with self.client.session_transaction() as session:
+            self.assertNotIn('refresh_token', session)
+            self.assertTrue(session['auth_session_id'].startswith('legacy-'))
+        self.post('/logout')
+        self.client.set_cookie('session', previous_cookie)
+        self.assertEqual(self.client.get('/home').location, '/login')
+
+    def test_previews_are_development_only(self):
+        for path in ('/preview/home', '/preview/account'):
+            self.assertEqual(self.client.get(path).status_code, 404)
         with patch.dict(app.config, DEBUG=True):
-            self.assertEqual(self.client.get('/preview/choose-name').status_code, 200)
-
-    @patch('app.auth_client')
-    def test_account_updates_metadata_without_changing_phone(self, auth):
-        user = SimpleNamespace(id='user', phone='33612345678', user_metadata={
-            'display_name': 'Alex', 'city': 'Paris', 'city_code': '75056',
-        })
-        auth.return_value.get_user.return_value = SimpleNamespace(user=user)
-        auth.return_value.update_user.return_value = SimpleNamespace(user=user)
-        with self.client.session_transaction() as session:
-            session['access_token'] = 'verified-token'
-            session['refresh_token'] = 'refresh-token'
-        result = self.client.get('/account')
-        self.assertEqual(result.status_code, 200)
-        self.assertIn(b'+33612345678', result.data)
-        result = self.post('/account', display_name='Alex Morgan', city_code='69123',
-                           city='LYON', recovery_email='recovery@example.com', phone='+41791234567')
-        self.assertEqual(result.location, '/account/email-verification')
-        auth.return_value.update_user.assert_called_once_with({'data': {
-            'display_name': 'Alex Morgan', 'city': 'Lyon', 'city_code': '69123',
-            'recovery_email': 'recovery@example.com',
-        }})
-
-    @patch('app.auth_client')
-    def test_account_validation_and_save_failure(self, auth):
-        auth.return_value.get_user.return_value = SimpleNamespace(user=SimpleNamespace(
-            id='user', phone='33612345678', user_metadata={'display_name': 'Alex'}))
-        with self.client.session_transaction() as session:
-            session['access_token'] = 'verified-token'
-            session['refresh_token'] = 'refresh-token'
-        for values in [dict(display_name='', city_code='75056'),
-                       dict(display_name='Alex', city_code='99999'),
-                       dict(display_name='Alex', city_code='75056', recovery_email='bad')]:
-            self.assertEqual(self.post('/account', **values).status_code, 400)
-        auth.return_value.update_user.assert_not_called()
-        auth.return_value.update_user.side_effect = Exception('failed')
-        result = self.post('/account', display_name='Morgan', city_code='75056')
-        self.assertEqual(result.status_code, 502)
-        self.assertIn(b'Morgan', result.data)
-        auth.return_value.update_user.assert_called_with({'data': {
-            'display_name': 'Morgan', 'city': 'Paris', 'city_code': '75056', 'recovery_email': None,
-        }})
-
-    @patch('app.auth_client')
-    def test_changed_email_is_verified_in_one_flow_and_old_proof_removed(self, auth):
-        user = SimpleNamespace(id='user', phone='33612345678', user_metadata={
-            'display_name': 'Alex', 'city': 'Paris', 'city_code': '75056',
-            'recovery_email': 'old@example.com'})
-        auth.return_value.get_user.return_value = SimpleNamespace(user=user)
-        auth.return_value.update_user.return_value = SimpleNamespace(user=user)
-        verified_emails.save('user', 'old@example.com')
-        with self.client.session_transaction() as session:
-            session['access_token'] = 'token'
-            session['refresh_token'] = 'refresh'
-        self.assertIn(b'id="email-verified"', self.client.get('/account').data)
-        result = self.post('/account', display_name='Alex', city_code='75056', recovery_email='new@example.com')
-        self.assertEqual(result.location, '/account/email-verification')
-        self.email_sender.assert_called_once()
-        self.assertEqual(self.email_sender.call_args.args[0], 'new@example.com')
-        self.assertFalse(verified_emails.is_verified('user', 'old@example.com'))
-        user.user_metadata['recovery_email'] = 'new@example.com'
-        self.assertNotIn(b'id="email-verified"', self.client.get('/account').data)
-        code = self.email_sender.call_args.args[1]
-        self.assertEqual(self.post('/account/email-verification', code=code).location, '/account')
-        self.assertIn(b'id="email-verified"', self.client.get('/account').data)
-
-    @patch('app.auth_client')
-    def test_unchanged_email_does_not_send_code_and_removed_email_clears_proof(self, auth):
-        user = SimpleNamespace(id='user', phone='33612345678', user_metadata={
-            'display_name': 'Alex', 'recovery_email': 'recovery@example.com'})
-        auth.return_value.get_user.return_value = SimpleNamespace(user=user)
-        auth.return_value.update_user.return_value = SimpleNamespace(user=user)
-        verified_emails.save('user', 'recovery@example.com')
-        with self.client.session_transaction() as session:
-            session['access_token'] = 'token'
-            session['refresh_token'] = 'refresh'
-        self.assertEqual(self.post('/account', display_name='Alex', city_code='75056',
-                                   recovery_email='recovery@example.com').location, '/home')
-        self.assertTrue(verified_emails.is_verified('user', 'recovery@example.com'))
-        self.assertEqual(self.post('/account', display_name='Alex', city_code='75056', recovery_email='').location, '/home')
-        self.assertFalse(verified_emails.is_verified('user', 'recovery@example.com'))
-        self.email_sender.assert_not_called()
-
-    @patch('app.auth_client')
-    def test_email_delivery_failure_keeps_user_on_verification_with_retry(self, auth):
-        user = SimpleNamespace(id='user', phone='33612345678', user_metadata={'display_name': 'Alex'})
-        auth.return_value.get_user.return_value = SimpleNamespace(user=user)
-        auth.return_value.update_user.return_value = SimpleNamespace(user=user)
-        with self.client.session_transaction() as session:
-            session['access_token'] = 'token'
-            session['refresh_token'] = 'refresh'
-        self.email_sender.side_effect = RuntimeError('Unable to send the email. Please try again later.')
-        result = self.post('/account', display_name='Alex', city_code='75056', recovery_email='new@example.com')
-        self.assertEqual(result.status_code, 503)
-        self.assertIn(b'Your account was saved.', result.data)
-        self.assertIn(b'Resend code', result.data)
-
-    def test_account_requires_auth_and_preview_is_development_only(self):
-        self.assertEqual(self.client.get('/account').location, '/login')
-        self.assertEqual(self.post('/account', display_name='Alex').location, '/login')
-        with patch.dict(app.config, DEBUG=False):
-            self.assertEqual(self.client.get('/preview/account').status_code, 404)
-        with patch.dict(app.config, DEBUG=True):
-            result = self.client.get('/preview/account')
-            self.assertEqual(result.status_code, 200)
-            self.assertIn(b'value="Alex"', result.data)
-            self.assertIn(b'/preview/account', self.client.get('/preview/home').data)
-
-    @patch('account_recovery.configured', return_value=False)
-    def test_csrf_and_recovery_unavailable(self, configured):
-        self.assertEqual(self.client.post('/login', data={'phone': '+33612345678'}).status_code, 400)
-        self.assertEqual(self.client.get('/reset-password').status_code, 404)
-        self.assertEqual(self.client.get('/account-recovery').status_code, 200)
-        result = self.post('/account-recovery', recovery_email='recovery@example.com')
-        self.assertEqual(result.status_code, 503)
-        self.assertIn(b'not available yet', result.data)
-
-
-if __name__ == '__main__':
-    unittest.main()
+            for path in ('/preview/home', '/preview/account'):
+                self.assertEqual(self.client.get(path).status_code, 200)
+            self.assertEqual(self.client.get('/home').location, '/login')
