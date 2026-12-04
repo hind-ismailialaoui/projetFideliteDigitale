@@ -15,7 +15,7 @@
   {% include '_pro_header.html' %}
 
   {% if ready or (preview and program) %}
-  <main class="site-container pro-card-editor">
+  <main class="site-container pro-card-editor pro-design-editor">
     {% if program and not preview %}
     <a class="pro-back" href="{{ url_for('pro_dashboard') }}">← Pro home</a>
     {% endif %}
@@ -30,7 +30,7 @@
     <div class="pro-editor-grid">
       <section class="pro-panel pro-editor-settings" aria-labelledby="pro-card-settings-title">
         <h2 id="pro-card-settings-title">Card settings</h2>
-        <form class="pro-form" id="card-settings" action="{{ url_for('pro_card') }}" method="post">
+        <form class="pro-form" id="card-settings" action="{{ url_for('pro_card') }}" method="post" enctype="multipart/form-data">
           <input type="hidden" name="csrf_token" value="{{ session.csrf_token }}">
           {% if error %}<p class="form-error" id="pro-form-error" role="alert">{{ error }}</p>{% endif %}
 
@@ -58,6 +58,31 @@
                    {% if field == 'reward' %}aria-invalid="true" aria-describedby="pro-form-error"{% endif %}>
           </div>
 
+          <fieldset class="pro-card-design" data-image-limit-mb="{{ image_limit_mb }}">
+            <legend>Appearance</legend>
+            <div class="pro-color-fields">
+              <label for="card-background">Card color
+                <input id="card-background" type="color" name="background" value="{{ settings.appearance.background }}">
+              </label>
+              <label for="card-ink">Stamp color
+                <input id="card-ink" type="color" name="stamp_color" value="{{ settings.appearance.stamp_color }}">
+              </label>
+            </div>
+            <p class="pro-preview-note">PNG or JPEG, up to {{ image_limit_mb }} MB per image.</p>
+            {% for kind, label in [('logo', 'Logo'), ('banner', 'Banner')] %}
+            <div class="pro-field pro-artwork-field">
+              <label for="card-{{ kind }}">{{ label }} <small>Optional</small></label>
+              <input id="card-{{ kind }}" type="file" name="{{ kind }}" accept="image/png,image/jpeg"
+                     data-saved-artwork="{{ settings.appearance[kind] }}">
+              {% if settings.appearance[kind] %}
+              <label class="pro-remove-artwork">
+                <input type="checkbox" name="remove_{{ kind }}" value="1"> Remove saved {{ kind }}
+              </label>
+              {% endif %}
+            </div>
+            {% endfor %}
+          </fieldset>
+
           {% if preview %}
           <p class="pro-preview-note">Demo changes reset when you reload the page.</p>
           {% else %}
@@ -75,8 +100,18 @@
             <option value="complete">Reward ready</option>
           </select>
         </div>
-        {% set wallet_card = settings %}
-        {% include '_wallet_card.html' %}
+        <div class="pro-card-previews">
+          <div>
+            <h3>Web card</h3>
+            {% set wallet_card = settings %}
+            {% include '_wallet_card.html' %}
+          </div>
+          <div>
+            <h3>Apple Wallet <small>Preview</small></h3>
+            {% set wallet_preview = true %}
+            {% include '_wallet_card.html' %}
+          </div>
+        </div>
         {% if wallet_ready and not preview %}
         <div class="pro-wallet-test">
           {% if program %}

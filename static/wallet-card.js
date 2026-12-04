@@ -10,7 +10,7 @@ function placeStamp(slot, seed, position) {
   slot.style.setProperty('--stamp-angle', `${(hash >>> 16) % 29 - 14}deg`);
 }
 
-export function updateWalletCard(card, name, goal, reward, stamps = 0, stampSeed = 'preview') {
+export function updateWalletCard(card, name, goal, reward, stamps = 0, stampSeed = 'preview', appearance = {}) {
   card.querySelector('[data-wallet-name]').textContent = name || 'Your business';
   const progress = card.querySelector('[data-wallet-progress]');
   const value = `${stamps} / ${goal}`;
@@ -30,4 +30,16 @@ export function updateWalletCard(card, name, goal, reward, stamps = 0, stampSeed
   }
   card.querySelector('[data-wallet-reward-text]').textContent = reward;
   card.querySelector('[data-wallet-reward]').hidden = !reward;
+  card.style.setProperty('--card-background', appearance.background || '');
+  card.style.setProperty('--card-foreground', appearance.foreground || '');
+  card.style.setProperty('--card-stamp-color', appearance.stamp_color || '');
+  card.style.setProperty('--card-stamp-background', appearance.stamp_background || '');
+  for (const kind of ['logo', 'banner']) {
+    const image = card.querySelector(`[data-wallet-${kind}]`);
+    if (!image) continue;
+    const source = appearance[kind];
+    if (source && image.getAttribute('src') !== source) image.src = source;
+    if (!source) image.removeAttribute('src');
+    image.hidden = !source;
+  }
 }

@@ -1,8 +1,9 @@
 {% set wallet_card = wallet_card | default({}) %}
 {% set stamps = wallet_card.stamps or 0 %}
-<div class="wallet-card" data-wallet-card>
+<div class="wallet-card{% if wallet_preview %} wallet-card-native-preview{% endif %}" data-wallet-card>
   <div class="wallet-card-header">
     <div class="wallet-card-brand">
+      <img class="wallet-card-logo" data-wallet-logo alt="" hidden>
       <strong data-wallet-name>{{ wallet_card.name or 'Your business' }}</strong>
     </div>
     <div class="wallet-card-progress">
@@ -10,13 +11,19 @@
       <strong data-wallet-progress aria-live="polite">{{ stamps }} / {{ wallet_card.stamp_goal or '–' }}</strong>
     </div>
   </div>
-  <ol class="wallet-card-stamps" data-wallet-stamps aria-hidden="true">
-    {% for position in range(wallet_card.stamp_goal or 0) %}
-    <li{% if position < stamps %} class="stamped"{% endif %}></li>
-    {% endfor %}
-  </ol>
+  <div class="wallet-card-visual">
+    <img class="wallet-card-banner" data-wallet-banner alt="" hidden>
+    <ol class="wallet-card-stamps" data-wallet-stamps aria-hidden="true">
+      {% for position in range(wallet_card.stamp_goal or 0) %}
+      <li{% if position < stamps %} class="stamped"{% endif %}></li>
+      {% endfor %}
+    </ol>
+  </div>
   <div class="wallet-card-reward" data-wallet-reward {% if not wallet_card.reward %}hidden{% endif %}>
     <span>Reward</span>
     <strong data-wallet-reward-text>{{ wallet_card.reward or '' }}</strong>
   </div>
+  {% if wallet_preview %}
+  <img class="wallet-preview-qr" src="{{ url_for('static', filename='brand/preview-qr.png') }}" width="66" height="66" alt="">
+  {% endif %}
 </div>

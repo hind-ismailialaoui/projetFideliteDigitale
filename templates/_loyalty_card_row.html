@@ -3,6 +3,7 @@
           data-wallet-url="{{ card.wallet_url or '' }}" data-qr-url="{{ card.qr_url or '' }}"
           data-reward-qr-url="{{ card.reward_qr_url or '' }}" data-details-url="{{ card.details_url or '' }}"
           data-archived-at="{{ card.archived_at or '' }}" data-reward="{{ card.reward }}"
+          data-card-appearance="{{ card.appearance | default({}) | tojson | forceescape }}"
           data-stamps="{{ card.stamps }}" data-stamp-goal="{{ card.stamp_goal }}"
           aria-haspopup="dialog" aria-controls="loyalty-dialog">
     <span class="loyalty-card-icon" aria-hidden="true"></span>

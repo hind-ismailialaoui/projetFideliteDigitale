@@ -46,7 +46,8 @@ function displayDetails(card) {
   }
   nextCard = card.next_card || null;
   newCycle.hidden = !nextCard;
-  updateWalletCard(walletCard, card.name, card.stamp_goal, rewardSummary.hidden ? card.reward : '', card.stamps, card.id);
+  updateWalletCard(walletCard, card.name, card.stamp_goal, rewardSummary.hidden ? card.reward : '',
+    card.stamps, card.id, card.appearance);
   const qrUrl = card.reward_qr_url || card.qr_url;
   if (qrUrl) {
     memberImage.alt = rewardReady ? 'Your reward QR code' : 'Your customer QR code';
@@ -130,6 +131,7 @@ function displayCard(card) {
   row.dataset.stampGoal = card.stamp_goal;
   row.dataset.stamps = card.stamps;
   row.dataset.reward = card.reward;
+  row.dataset.cardAppearance = JSON.stringify(card.appearance || {});
   list.hidden = !list.children.length;
   empty.hidden = !list.hidden;
   archive.hidden = !archiveList.children.length;
@@ -146,6 +148,7 @@ document.querySelector('#loyalty-add').addEventListener('click', () => {
 function showCardRow(row) {
   if (!row) return;
   showCard({
+    id: row.dataset.cardId,
     name: row.querySelector('.loyalty-card-name').textContent,
     stamp_goal: Number(row.dataset.stampGoal),
     stamps: Number(row.dataset.stamps),
@@ -155,6 +158,7 @@ function showCardRow(row) {
     qr_url: row.dataset.qrUrl,
     reward_qr_url: row.dataset.rewardQrUrl,
     archived_at: row.dataset.archivedAt,
+    appearance: JSON.parse(row.dataset.cardAppearance || '{}'),
   }, 'Loyalty card');
 }
 function openCardRow(event) {

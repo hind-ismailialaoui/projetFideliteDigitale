@@ -100,7 +100,10 @@ link to go directly to the Pro dashboard. If you already have an active SOGRA
 session, you can register the shop with your verified email and SIRET.
 Returning merchants only enter their email on the Pro **Login** form. Under **My card**, the merchant can
 edit the suggested card title, choose 1–20 stamp spaces and add an optional reward.
-The browser preview updates as they edit. Creating the card generates the
+Merchants can set the card and stamp colors and upload a logo and banner.
+The Web and Apple Wallet previews update together as they edit and let them
+check empty, partially stamped and completed cards. SOGRA stores images as PNGs
+and applies the saved design to existing customer cards. Creating the card generates the
 shop QR, available as a PNG. Saving settings later keeps the enrollment QR and
 customer card identifiers. Cards start with zero stamps.
 

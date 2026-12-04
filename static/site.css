@@ -641,9 +641,10 @@
 .pro-save-status {
   margin: 0 0 1rem;
   padding: 0.65rem 0.9rem;
-  border: 1px solid var(--site-line);
+  border: 1px solid #a8d5b5;
   border-radius: 0.65rem;
-  background: #f7f7f7;
+  background: #e7f6eb;
+  color: #174b2f;
 }
 
 .pro-editor-grid {
@@ -738,6 +739,102 @@
 .pro-wallet-stage .wallet-card {
   width: min(100%, 22rem);
   margin: 1.25rem auto 0;
+}
+
+.pro-design-editor {
+  max-width: 76rem;
+}
+
+.pro-design-editor .pro-editor-grid {
+  grid-template-columns: minmax(17rem, 0.7fr) minmax(0, 1.4fr);
+}
+
+.pro-card-previews {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+  margin-top: 1.15rem;
+}
+
+.pro-card-previews h3 {
+  margin: 0 0 0.5rem;
+  font-size: 0.95rem;
+}
+
+.pro-card-previews h3 small {
+  color: var(--site-muted);
+  font-weight: 400;
+}
+
+.pro-card-previews .wallet-card {
+  width: 100%;
+  margin: 0;
+}
+
+.pro-card-previews .loyalty-member-qr {
+  padding-inline: 0.65rem;
+  background: var(--site-white);
+}
+
+.wallet-preview-qr {
+  display: block;
+  margin: 0.2rem auto 1rem;
+  border-radius: 0.3rem;
+  background: white;
+}
+
+.wallet-card-native-preview .wallet-card-stamps {
+  gap: 0.3rem;
+}
+
+.pro-card-design {
+  min-width: 0;
+  margin: 0 0 1.25rem;
+  padding: 1rem 0 0;
+  border: 0;
+  border-top: 1px solid var(--site-line);
+}
+
+.pro-card-design legend {
+  padding: 0 0.5rem 0 0;
+  font-weight: 700;
+}
+
+.pro-color-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.65rem;
+  margin-bottom: 0.65rem;
+}
+
+.pro-color-fields input {
+  margin-top: 0.4rem;
+  padding: 0.2rem;
+  cursor: pointer;
+}
+
+.pro-artwork-field {
+  margin: 0.9rem 0 0;
+}
+
+.pro-artwork-field input[type="file"] {
+  padding: 0.45rem;
+  font-size: 0.875rem;
+}
+
+.pro-artwork-field .pro-remove-artwork {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0.4rem 0 0;
+  color: var(--site-muted);
+  font-size: 0.85rem;
+  font-weight: 500;
+}
+
+.pro-remove-artwork input {
+  width: auto;
+  min-height: 0;
 }
 
 .pro-preview-heading {
@@ -954,6 +1051,7 @@
   }
 
   .pro-main,
+  .pro-design-editor .pro-editor-grid,
   .pro-editor-grid {
     grid-template-columns: 1fr;
   }
@@ -985,6 +1083,12 @@
 
   .pro-shop-qr .site-button {
     grid-column: 2;
+  }
+}
+
+@media (max-width: 540px) {
+  .pro-card-previews {
+    grid-template-columns: 1fr;
   }
 }
 

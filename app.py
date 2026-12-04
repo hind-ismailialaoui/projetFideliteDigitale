@@ -27,6 +27,7 @@ from itsdangerous import BadData
 from supabase import ClientOptions, create_client
 from supabase_auth.errors import AuthApiError, AuthError, AuthSessionMissingError
 import auth_sessions
+import card_design
 import email_verification
 import business_registry
 import loyalty
@@ -107,6 +108,8 @@ def close_auth_http(_error):
 
 @app.before_request
 def protect_forms():
+    if request.method == "POST" and request.endpoint in {"pro_dashboard", "pro_card"}:
+        request.max_content_length = 2 * card_design.IMAGE_LIMIT + 16 * 1024
     session.setdefault("csrf_token", secrets.token_urlsafe(32))
     if request.method == "POST" and not secrets.compare_digest(
         session["csrf_token"], request.form.get("csrf_token", "")
@@ -262,10 +265,12 @@ def pro_dashboard():
     suggested_name = (establishment["trade_name"] or establishment["name"])[:80] if establishment else ""
     settings = {"name": program["name"] if program else suggested_name,
                 "stamp_goal": program["stamp_goal"] if program else loyalty.DEFAULT_STAMP_GOAL,
-                "reward": program["reward"] if program else ""}
+                "reward": program["reward"] if program else "",
+                "appearance": card_appearance(program)}
     page = {"program": program, "profile": profile, "ready": ready, "qr_url": url_for("pro_qr"),
             "download_url": url_for("pro_qr", download=1), "settings": settings,
-            "max_stamp_goal": loyalty.MAX_STAMP_GOAL, "wallet_ready": wallet_pass.configured(app.config)}
+            "max_stamp_goal": loyalty.MAX_STAMP_GOAL, "wallet_ready": wallet_pass.configured(app.config),
+            "image_limit_mb": card_design.IMAGE_LIMIT_MB}
     if request.method == "GET":
         return render_template("pro.html", **page)
     if not ready:
@@ -286,7 +291,19 @@ def pro_dashboard():
     if reward and not valid_program_name(reward):
         return render_template("pro.html", **page, field="reward",
                                error="Enter a reward of up to 80 characters."), 400
-    loyalty.save_merchant_program(path, user.id, name, goal, reward)
+    colors, images = {}, {}
+    try:
+        for field in ("background", "stamp_color"):
+            if field in request.form:
+                colors[field] = card_design.color(request.form[field])
+        for kind in card_design.ARTWORK_SIZES:
+            if upload := request.files.get(kind):
+                images[kind] = card_design.artwork(upload, kind)
+            elif request.form.get(f"remove_{kind}") == "1":
+                images[kind] = None
+    except ValueError as exc:
+        return render_template("pro.html", **page, error=str(exc)), 400
+    loyalty.save_merchant_program(path, user.id, name, goal, reward, design=colors, images=images)
     flash("Loyalty card saved.")
     return redirect(url_for("pro_card"), code=303)
 
@@ -385,7 +402,8 @@ def preview_pro():
     if request.args.get("setup") == "1":
         return render_template("pro.html", program=None, preview=True)
     return render_template("pro.html", program=loyalty.DEMO_CARD, preview=True,
-                           settings=loyalty.DEMO_CARD, max_stamp_goal=loyalty.MAX_STAMP_GOAL,
+                           settings={**loyalty.DEMO_CARD, "appearance": card_appearance(None)},
+                           max_stamp_goal=loyalty.MAX_STAMP_GOAL, image_limit_mb=card_design.IMAGE_LIMIT_MB,
                            qr_url=url_for("preview_loyalty_qr"),
                            download_url=url_for("preview_loyalty_qr", download=1))
 
@@ -397,7 +415,36 @@ def loyalty_stamp_strip(goal):
     return send_file(BytesIO(wallet_pass.stamp_strip(goal, 2)), mimetype="image/png", max_age=3600)
 
 
+def card_appearance(program):
+    program = program or {}
+    background = program.get("background") or card_design.DEFAULT_BACKGROUND
+    stamp_color = program.get("stamp_color") or card_design.DEFAULT_STAMP_COLOR
+    appearance = {
+        "background": background, "foreground": card_design.foreground(background),
+        "stamp_color": stamp_color, "stamp_background": card_design.foreground(stamp_color),
+    }
+    for kind in card_design.ARTWORK_SIZES:
+        version = program.get(f"{kind}_version")
+        appearance[kind] = url_for(
+            "loyalty_artwork", code=program.get("program_code") or program["code"],
+            kind=kind, version=version,
+        ) if version else ""
+    return appearance
+
+
+@app.get("/loyalty/artwork/<code>/<kind>/<version>.png")
+def loyalty_artwork(code, kind, version):
+    if (kind not in card_design.ARTWORK_SIZES or not re.fullmatch(loyalty.PROGRAM_CODE_PATTERN, code)
+            or not re.fullmatch(r"[a-f0-9]{20}", version)):
+        abort(404)
+    artwork = loyalty.program_artwork(app.config["LOYALTY_DB"], code)
+    if artwork.get(f"{kind}_version") != version or not artwork.get(kind):
+        abort(404)
+    return send_file(BytesIO(artwork[kind]), mimetype="image/png", max_age=3600, etag=version)
+
+
 def with_card_urls(card):
+    card["appearance"] = card_appearance(card)
     card_id = UUID(hex=card["id"])
     archived = bool(card["archived_at"])
     reward_ready = bool(card.pop("reward_code")) and not archived
@@ -473,6 +520,8 @@ def wallet_response(card, *, test=False):
     if not wallet_pass.configured(app.config):
         abort(503, description="Apple Wallet is not configured yet.")
     try:
+        artwork = loyalty.program_artwork(app.config["LOYALTY_DB"], card.get("program_code") or card.get("code"))
+        card = {**card, "appearance": card_appearance(card), "artwork": artwork}
         bundle = wallet_pass.build_pass(card, app.config, test=test)
     except (OSError, ValueError, InvalidSignature, UnsupportedAlgorithm):
         app.logger.exception("Unable to build an Apple Wallet pass")

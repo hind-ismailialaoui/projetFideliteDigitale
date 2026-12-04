@@ -1,3 +1,4 @@
+import hashlib
 import json
 import re
 import secrets
@@ -7,6 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
+from card_design import DEFAULT_BACKGROUND, DEFAULT_STAMP_COLOR
 
 QR_PREFIX = "sogra:loyalty:"
 PROGRAM_CODE_PATTERN = r"[A-Za-z0-9_-]{24}"
@@ -17,7 +19,9 @@ DEFAULT_STAMP_GOAL = 10
 MAX_STAMP_GOAL = 20
 DEMO_CARD = {"id": "demo", "name": "SOGRA Demo", "wallet_url": None, "stamps": 0,
              "stamp_goal": DEFAULT_STAMP_GOAL, "reward": "A free coffee"}
-CARD_FIELDS = """card.id, card.archived_at, prize.code AS reward_code,
+DESIGN_FIELDS = "design.background, design.stamp_color, design.logo_version, design.banner_version"
+CARD_FIELDS = f"""card.id, card.archived_at, prize.code AS reward_code, program.code AS program_code,
+    {DESIGN_FIELDS},
     coalesce(prize.card_name, program.name) AS name,
     coalesce(prize.stamp_goal, program.stamp_goal) AS stamp_goal,
     coalesce(prize.reward, program.reward) AS reward,
@@ -28,6 +32,7 @@ CARD_TABLES = """
     FROM loyalty_cards AS card
     JOIN loyalty_programs AS program ON program.slug = card.program_slug
     LEFT JOIN loyalty_rewards AS prize ON prize.card_id = card.id
+    LEFT JOIN loyalty_card_designs AS design ON design.program_slug = program.slug
 """
 CARDS_SCHEMA = """
     CREATE TABLE IF NOT EXISTS loyalty_cards (
@@ -68,6 +73,13 @@ MERCHANT_ESTABLISHMENTS_SCHEMA = """
         registry_details TEXT
     );
 """
+CARD_DESIGNS_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS loyalty_card_designs (
+        program_slug TEXT PRIMARY KEY REFERENCES loyalty_programs (slug),
+        background TEXT NOT NULL, stamp_color TEXT NOT NULL,
+        logo BLOB, logo_version TEXT, banner BLOB, banner_version TEXT
+    );
+"""
 
 
 @contextmanager
@@ -88,7 +100,7 @@ def database(path):
                 program_slug TEXT NOT NULL UNIQUE REFERENCES loyalty_programs (slug)
             );
             {STAMPS_SCHEMA};
-        """ + MERCHANT_ESTABLISHMENTS_SCHEMA)
+        """ + MERCHANT_ESTABLISHMENTS_SCHEMA + CARD_DESIGNS_SCHEMA)
         if "reward" not in {row["name"] for row in connection.execute("PRAGMA table_info(loyalty_programs)")}:
             with connection:
                 connection.execute("BEGIN IMMEDIATE")
@@ -177,10 +189,11 @@ def program_qr(path, slug, name):
 
 def merchant_program(path, owner_user_id):
     with database(path) as connection:
-        row = connection.execute("""
-            SELECT program.name, program.code, program.stamp_goal, program.reward
+        row = connection.execute(f"""
+            SELECT program.name, program.code, program.stamp_goal, program.reward, {DESIGN_FIELDS}
             FROM merchant_programs AS merchant
             JOIN loyalty_programs AS program ON program.slug = merchant.program_slug
+            LEFT JOIN loyalty_card_designs AS design ON design.program_slug = program.slug
             WHERE merchant.owner_user_id = ?
         """, (owner_user_id,)).fetchone()
         return dict(row) if row else None
@@ -209,7 +222,7 @@ def save_merchant_profile(path, owner_user_id, email, establishment):
         """, (owner_user_id, establishment["siret"], email, json.dumps(establishment, ensure_ascii=False)))
 
 
-def save_merchant_program(path, owner_user_id, name, stamp_goal, reward):
+def save_merchant_program(path, owner_user_id, name, stamp_goal, reward, *, design=None, images=None):
     with database(path) as connection:
         connection.execute("BEGIN IMMEDIATE")
         existing = connection.execute(
@@ -226,10 +239,38 @@ def save_merchant_program(path, owner_user_id, name, stamp_goal, reward):
                 (owner_user_id, slug),
             )
         else:
+            slug = existing["program_slug"]
             connection.execute("""
                 UPDATE loyalty_programs SET name = ?, stamp_goal = ?, reward = ? WHERE slug = ?
-            """, (name, stamp_goal, reward, existing["program_slug"]))
-            grant_earned_rewards(connection, existing["program_slug"])
+            """, (name, stamp_goal, reward, slug))
+            grant_earned_rewards(connection, slug)
+        if design or images:
+            connection.execute("""
+                INSERT INTO loyalty_card_designs (program_slug, background, stamp_color)
+                VALUES (?, ?, ?)
+                ON CONFLICT (program_slug) DO UPDATE SET
+                    background = coalesce(?, background), stamp_color = coalesce(?, stamp_color)
+            """, (slug, (design or {}).get("background", DEFAULT_BACKGROUND),
+                  (design or {}).get("stamp_color", DEFAULT_STAMP_COLOR),
+                  (design or {}).get("background"), (design or {}).get("stamp_color")))
+            for kind in ("logo", "banner"):
+                if images and kind in images:
+                    image = images[kind]
+                    version = hashlib.sha256(image).hexdigest()[:20] if image else None
+                    connection.execute(f"""
+                        UPDATE loyalty_card_designs SET {kind} = ?, {kind}_version = ? WHERE program_slug = ?
+                    """, (image, version, slug))
+
+
+def program_artwork(path, code):
+    with database(path) as connection:
+        row = connection.execute("""
+            SELECT design.logo, design.logo_version, design.banner, design.banner_version
+            FROM loyalty_card_designs AS design
+            JOIN loyalty_programs AS program ON program.slug = design.program_slug
+            WHERE program.code = ?
+        """, (code,)).fetchone()
+    return dict(row) if row else {}
 
 
 def grant_earned_rewards(connection, program_slug=None):

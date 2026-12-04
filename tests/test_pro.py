@@ -2,12 +2,15 @@ import tempfile
 import unittest
 from io import BytesIO
 from pathlib import Path
+from random import Random
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import httpx
+from PIL import Image
 
 import business_registry
+import card_design
 import loyalty
 from app import app
 
@@ -231,6 +234,90 @@ class ProTests(unittest.TestCase):
         loyalty.save_merchant_profile(self.database, 'new-owner', self.EMAIL, self.ESTABLISHMENT)
         self.assertEqual(loyalty.merchant_profile(self.database, 'existing-owner')['siret'], self.SIRET)
         self.assertEqual(loyalty.merchant_profile(self.database, 'new-owner')['email'], self.EMAIL)
+
+    @patch('app.authenticated_user')
+    def test_card_design_saves_artwork_and_applies_to_existing_cards(self, authenticate):
+        authenticate.return_value = self.verified_user()
+        authenticate.return_value.user_metadata = {'customer_profile_completed': True}
+        owner = authenticate.return_value.id
+        loyalty.save_merchant_profile(self.database, owner, self.EMAIL, self.ESTABLISHMENT)
+        loyalty.save_merchant_program(self.database, owner, 'Bakery', 10, 'Bread')
+        program = loyalty.merchant_program(self.database, owner)
+        qr = loyalty.QR_PREFIX + program['code']
+        card = loyalty.enroll(self.database, owner, qr)
+        loyalty.stamp_member_card(
+            self.database, owner, loyalty.MEMBER_QR_PREFIX + card['id'], 'a' * 32,
+        )
+        self.client.get('/pro/card')
+
+        with BytesIO() as photo:
+            Image.new('RGB', (40, 20), '#b56e52').save(photo, 'JPEG')
+            jpeg = photo.getvalue()
+        result = self.post('/pro/card', background='#F4DFCA', stamp_color='#784329',
+                           logo=(BytesIO(jpeg), 'logo.jpg'), banner=(BytesIO(jpeg), 'banner.jpg'))
+        self.assertEqual(result.status_code, 303)
+        self.assertEqual(loyalty.merchant_program(self.database, owner)['code'], program['code'])
+
+        returned = self.post('/loyalty/scan', qr=qr).json
+        self.assertEqual((returned['id'], returned['stamps'], returned['added']), (card['id'], 1, False))
+        appearance = returned['appearance']
+        self.assertEqual((appearance['background'], appearance['foreground'], appearance['stamp_color']),
+                         ('#f4dfca', '#000000', '#784329'))
+        for kind in ('logo', 'banner'):
+            artwork = self.client.get(appearance[kind])
+            self.assertEqual(artwork.mimetype, 'image/png')
+            with Image.open(BytesIO(artwork.data)) as image:
+                self.assertEqual(image.size, (40, 20))
+            artwork.close()
+
+        bad = self.post('/pro/card', background='#004433',
+                        logo=(BytesIO(b'<svg></svg>'), 'fake.png'))
+        self.assertEqual(bad.status_code, 400)
+        self.assertIn(b'Choose a readable PNG or JPEG', bad.data)
+        self.assertEqual(self.post('/loyalty/scan', qr=qr).json['appearance'], appearance)
+
+        self.assertEqual(self.post('/pro/card', remove_logo='1').status_code, 303)
+        current = self.post('/loyalty/scan', qr=qr).json['appearance']
+        self.assertFalse(current['logo'])
+        self.assertEqual(current['banner'], appearance['banner'])
+        self.assertEqual(self.client.get(appearance['logo']).status_code, 404)
+
+    @patch('app.authenticated_user')
+    def test_large_card_uploads_stay_light_after_saving(self, authenticate):
+        authenticate.return_value = self.verified_user()
+        owner = authenticate.return_value.id
+        loyalty.save_merchant_profile(self.database, owner, self.EMAIL, self.ESTABLISHMENT)
+        editor = self.client.get('/pro/card')
+        self.assertIn(b'up to 10 MB per image', editor.data)
+
+        width, height = 1920, 1080
+        image = Image.frombytes('RGB', (width, height), Random(42).randbytes(width * height * 3))
+        logo, banner = BytesIO(), BytesIO()
+        image.save(logo, 'JPEG', quality=96)
+        image.save(banner, 'PNG')
+        for original in (logo, banner):
+            self.assertGreater(original.tell(), 1024 * 1024)
+            self.assertLess(original.tell(), card_design.IMAGE_LIMIT)
+            original.seek(0)
+        result = self.post('/pro/card', business_name='Bakery', logo=(logo, 'logo.jpg'), banner=(banner, 'banner.png'))
+        result.request.input_stream.close()
+        self.assertEqual(result.status_code, 303)
+
+        code = loyalty.merchant_program(self.database, owner)['code']
+        saved = loyalty.program_artwork(self.database, code)
+        for kind, bounds in card_design.ARTWORK_SIZES.items():
+            self.assertLessEqual(len(saved[kind]), card_design.SAVED_IMAGE_LIMIT)
+            with Image.open(BytesIO(saved[kind])) as picture:
+                self.assertEqual(picture.format, 'PNG')
+                self.assertLessEqual(picture.width, bounds[0])
+                self.assertLessEqual(picture.height, bounds[1])
+
+        rejected = self.post('/pro/card',
+                             logo=(BytesIO(b'x' * (card_design.IMAGE_LIMIT + 1)), 'oversize.png'))
+        rejected.request.input_stream.close()
+        self.assertEqual(rejected.status_code, 400)
+        self.assertIn(b'Each image must be 10 MB or smaller.', rejected.data)
+        self.assertEqual(loyalty.program_artwork(self.database, code), saved)
 
     @patch('app.authenticated_user')
     def test_native_wallet_test_pass_uses_the_merchants_saved_settings(self, authenticate):

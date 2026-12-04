@@ -10,21 +10,39 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.serialization import pkcs12, pkcs7
 from cryptography.x509.oid import NameOID
-from PIL import Image, ImageDraw
+from PIL import Image, ImageColor, ImageDraw, ImageOps
+
+from card_design import DEFAULT_BACKGROUND, DEFAULT_STAMP_COLOR, foreground
+from loyalty import MEMBER_QR_PREFIX, REWARD_QR_PREFIX
 
 
 ICONS = Path(__file__).with_name("static") / "wallet"
+STAMP_ICON = ICONS.parent / "brand" / "sogra-s-tampon.png"
 PASS_BACKGROUND = (44, 27, 47)
 
 
 @lru_cache(maxsize=60)
 def stamp_strip(goal, scale):
+    return draw_stamp_strip(goal, scale)
+
+
+def draw_stamp_strip(goal, scale, *, stamps=0, background=PASS_BACKGROUND, ink=DEFAULT_STAMP_COLOR, banner=None):
     width, height = 375, 144
-    image = Image.new("RGB", (width * scale, height * scale), PASS_BACKGROUND)
+    image = Image.new("RGB", (width * scale, height * scale), background)
+    if banner:
+        with Image.open(BytesIO(banner)) as graphic:
+            overlay = ImageOps.fit(graphic, image.size, Image.Resampling.LANCZOS).convert("RGBA")
+            overlay.putalpha(overlay.getchannel("A").point(lambda value: value * 0.54))
+            image.paste(overlay, (0, 0), overlay)
+    size = 27 if goal > 15 else 37
+    mark_size = round(size * scale * 0.82)
+    if stamps:
+        stamp_background = foreground(ink)
+        with Image.open(STAMP_ICON) as logo:
+            mark = logo.getchannel("A").resize((mark_size, mark_size), Image.Resampling.LANCZOS)
     drawing = ImageDraw.Draw(image)
     columns = 5
     rows = (goal + columns - 1) // columns
-    size = 27 if rows > 3 else 37
     horizontal_gap = 57
     vertical_gap = size + 7
     for row in range(rows):
@@ -33,14 +51,29 @@ def stamp_strip(goal, scale):
         for column in range(count):
             left = (width - size - (count - 1) * horizontal_gap) / 2 + column * horizontal_gap
             is_last = row * columns + column == goal - 1
+            bounds = tuple(round(value * scale) for value in (left, top, left + size, top + size))
+            if row * columns + column < stamps:
+                drawing.rounded_rectangle(bounds, radius=8 * scale, fill=stamp_background)
+                x, y = (round(value * scale + (size * scale - mark_size) / 2) for value in (left, top))
+                image.paste(ink, (x, y, x + mark_size, y + mark_size), mark)
+                continue
             drawing.rounded_rectangle(
-                tuple(round(value * scale) for value in (left, top, left + size, top + size)),
-                radius=8 * scale, fill="#49334d", outline="#f3bdac" if is_last else "#997882",
+                bounds, radius=8 * scale,
+                fill="#49334d" if background == PASS_BACKGROUND else background,
+                outline=("#f3bdac" if is_last else "#997882") if background == PASS_BACKGROUND else "#888888",
                 width=(2 if is_last else 1) * scale,
             )
     output = BytesIO()
     image.save(output, format="PNG")
     return output.getvalue()
+
+
+def logo_for_scale(data, scale):
+    with Image.open(BytesIO(data)) as logo:
+        logo.thumbnail((160 * scale, 50 * scale), Image.Resampling.LANCZOS)
+        output = BytesIO()
+        logo.save(output, format="PNG")
+        return output.getvalue()
 
 
 def configured(config):
@@ -68,6 +101,15 @@ def build_pass(card, config, *, test=False):
     if len(pass_type) != 1 or not pass_type[0].value.startswith("pass.") or len(team) != 1:
         raise ValueError("The certificate must identify an Apple Pass Type ID and team")
 
+    appearance = card.get("appearance", {})
+    artwork = card.get("artwork", {})
+    background = appearance.get("background", DEFAULT_BACKGROUND)
+    ink = appearance.get("stamp_color", DEFAULT_STAMP_COLOR)
+    text = appearance.get("foreground", foreground(background))
+    stamps = card.get("stamps", 0)
+    qr = MEMBER_QR_PREFIX + card["id"]
+    if card.get("reward_code"):
+        qr = REWARD_QR_PREFIX + card["reward_code"]
     fields = {
         "formatVersion": 1,
         "passTypeIdentifier": pass_type[0].value,
@@ -76,13 +118,13 @@ def build_pass(card, config, *, test=False):
         "organizationName": "SOGRA",
         "description": card["name"] + " loyalty card",
         "logoText": card["name"],
-        "backgroundColor": f"rgb{PASS_BACKGROUND}",
-        "foregroundColor": "rgb(255, 255, 255)",
-        "labelColor": "rgb(238, 201, 188)",
+        "backgroundColor": f"rgb{ImageColor.getrgb(background)}",
+        "foregroundColor": f"rgb{ImageColor.getrgb(text)}",
+        "labelColor": f"rgb{ImageColor.getrgb(text)}",
         "storeCard": {
-            "headerFields": [{"key": "stamps", "label": "STAMPS", "value": f"0 / {card['stamp_goal']}"}],
+            "headerFields": [{"key": "stamps", "label": "STAMPS", "value": f"{stamps} / {card['stamp_goal']}"}],
         },
-        "barcodes": [{"format": "PKBarcodeFormatQR", "message": card["id"], "messageEncoding": "iso-8859-1"}],
+        "barcodes": [{"format": "PKBarcodeFormatQR", "message": qr, "messageEncoding": "iso-8859-1"}],
     }
     if card["reward"]:
         reward = {"key": "reward", "label": "REWARD", "value": card["reward"]}
@@ -95,8 +137,10 @@ def build_pass(card, config, *, test=False):
     files = {"pass.json": json.dumps(fields, ensure_ascii=False).encode()}
     for scale, suffix in enumerate(("", "@2x", "@3x"), start=1):
         icon = (ICONS / f"icon{suffix}.png").read_bytes()
-        files.update({f"icon{suffix}.png": icon, f"logo{suffix}.png": icon,
-                      f"strip{suffix}.png": stamp_strip(card["stamp_goal"], scale)})
+        logo = logo_for_scale(artwork["logo"], scale) if artwork.get("logo") else icon
+        files.update({f"icon{suffix}.png": icon, f"logo{suffix}.png": logo,
+                      f"strip{suffix}.png": draw_stamp_strip(card["stamp_goal"], scale, stamps=stamps,
+                                                            background=background, ink=ink, banner=artwork.get("banner"))})
     manifest = json.dumps({name: hashlib.sha1(data).hexdigest() for name, data in files.items()}).encode()
     signature = (
         pkcs7.PKCS7SignatureBuilder()
