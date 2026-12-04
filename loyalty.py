@@ -73,6 +73,17 @@ MERCHANT_ESTABLISHMENTS_SCHEMA = """
         registry_details TEXT
     );
 """
+
+
+class AccountTypeMismatch(ValueError):
+    def __init__(self, account_type):
+        if account_type == "pro":
+            message = "This email belongs to a Pro account. Use a different email for your customer account."
+        else:
+            message = "This email belongs to a customer account. Use a different email for your Pro account."
+        super().__init__(message)
+
+
 CARD_DESIGNS_SCHEMA = """
     CREATE TABLE IF NOT EXISTS loyalty_card_designs (
         program_slug TEXT PRIMARY KEY REFERENCES loyalty_programs (slug),
@@ -99,6 +110,7 @@ def database(path):
                 owner_user_id TEXT PRIMARY KEY,
                 program_slug TEXT NOT NULL UNIQUE REFERENCES loyalty_programs (slug)
             );
+            CREATE TABLE IF NOT EXISTS customer_accounts (user_id TEXT PRIMARY KEY);
             {STAMPS_SCHEMA};
         """ + MERCHANT_ESTABLISHMENTS_SCHEMA + CARD_DESIGNS_SCHEMA)
         if "reward" not in {row["name"] for row in connection.execute("PRAGMA table_info(loyalty_programs)")}:
@@ -211,8 +223,35 @@ def merchant_profile(path, owner_user_id):
             "establishment": json.loads(row["registry_details"]) if row["registry_details"] else None}
 
 
+def _account_type(connection, user_id):
+    return connection.execute("""
+        SELECT CASE
+            WHEN EXISTS (SELECT 1 FROM merchant_establishments WHERE owner_user_id = :user_id)
+              OR EXISTS (SELECT 1 FROM merchant_programs WHERE owner_user_id = :user_id) THEN 'pro'
+            WHEN EXISTS (SELECT 1 FROM customer_accounts WHERE user_id = :user_id)
+              OR EXISTS (SELECT 1 FROM loyalty_cards WHERE user_id = :user_id) THEN 'customer'
+        END
+    """, {"user_id": user_id}).fetchone()[0]
+
+
+def account_type(path, user_id):
+    with database(path) as connection:
+        return _account_type(connection, user_id)
+
+
+def register_customer(path, user_id):
+    with database(path) as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        if _account_type(connection, user_id) == "pro":
+            raise AccountTypeMismatch("pro")
+        connection.execute("INSERT OR IGNORE INTO customer_accounts (user_id) VALUES (?)", (user_id,))
+
+
 def save_merchant_profile(path, owner_user_id, email, establishment):
     with database(path) as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        if _account_type(connection, owner_user_id) == "customer":
+            raise AccountTypeMismatch("customer")
         connection.execute("""
             INSERT INTO merchant_establishments (owner_user_id, siret, contact_email, registry_details)
             VALUES (?, ?, ?, ?)

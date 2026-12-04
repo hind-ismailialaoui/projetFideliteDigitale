@@ -10,6 +10,7 @@
   {% include '_favicon.html' %}
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='site.css') }}">
+  <script type="module" src="{{ url_for('static', filename='auth-validation.js') }}"></script>
 </head>
 <body class="sogra-access">
   <main class="auth-page">
@@ -19,12 +20,14 @@
         {% if pro %}<span class="pro-badge">Pro</span>{% endif %}
       </a>
       <h1>{{ heading }}</h1>
+      {% for notice in get_flashed_messages() %}<p class="auth-note" role="status">{{ notice }}</p>{% endfor %}
       {% if message %}
       <p class="auth-note">{{ message }}</p>
-      <a class="site-button" href="{{ url_for(back, **(back_args | default({}))) }}">Continue</a>
+      <a class="site-button" href="{{ url_for(back, **(back_args | default({}))) }}">{{ back_label | default('Continue') }}</a>
       {% elif sent %}
       <p class="auth-note">
-        {% if register %}We sent a sign-in link to{% else %}If this email has an account, we sent a sign-in link to{% endif %}
+        {% if confirmation %}If registration is available for this address, we sent a confirmation link to
+        {% elif register %}We sent a sign-in link to{% else %}If this email has an account, we sent a sign-in link to{% endif %}
         <strong class="auth-recipient">{{ email }}</strong>. Open it in this browser.
       </p>
       {% if establishment %}
@@ -54,30 +57,60 @@
       {% if join %}
       <p class="auth-note">Collect {{ join.stamp_goal }} {{ 'stamp' if join.stamp_goal == 1 else 'stamps' }}{% if join.reward %} to earn {{ join.reward }}{% endif %}.</p>
       {% endif %}
-      <form class="auth-card" action="{{ url_for(request.endpoint, **request.view_args) }}" method="POST">
+      {% set form_args = request.view_args if not join or register else {'code': join.code, 'mode': 'login'} %}
+      <form class="auth-card" action="{{ url_for(request.endpoint, **form_args) }}" method="POST" data-auth-validation>
         <input type="hidden" name="csrf_token" value="{{ session.csrf_token }}">
         {% if error %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
-        <div class="field">
-          <label for="email">{{ 'Professional email' if pro and register else 'Email address' }}</label>
-          <input id="email" name="email" type="email" autocomplete="email" placeholder="you@example.com"
-                 maxlength="254" value="{{ email }}" {% if signed_in %}readonly{% else %}required{% endif %}
-                 {% if join %}aria-describedby="join-email-help"{% endif %}>
-          {% if join %}<p class="field-help" id="join-email-help">Open the email link in this browser to access your loyalty card.</p>{% endif %}
-        </div>
         {% if pro and register %}
-        <div class="field">
+        <div class="field auth-siret">
           <label for="siret">SIRET number</label>
           <input id="siret" name="siret" inputmode="numeric" spellcheck="false" maxlength="32"
                  value="{{ siret }}" aria-describedby="siret-help" {% if siret_locked %}readonly{% else %}required{% endif %}>
           <p id="siret-help" class="field-help">Your establishment’s 14-digit number in the French business register.</p>
         </div>
         {% endif %}
-        <button type="submit">{{ 'Register business' if signed_in else 'Send sign-in link' }}</button>
+        {% if password_auth and not signed_in %}
+        <button type="submit" name="action" value="password" hidden></button>
+        <button class="auth-google" type="submit" name="action" value="google" formnovalidate>
+          <img src="{{ url_for('static', filename='brand/google-g.png') }}" width="18" height="18" alt="">
+          Continue with Google
+        </button>
+        <p class="auth-divider">or</p>
+        {% endif %}
+        <div class="field">
+          <label for="email">{{ 'Professional email' if pro and register else 'Email address' }}</label>
+          <input id="email" name="email" type="email" autocomplete="email" placeholder="you@example.com"
+                 maxlength="254" value="{{ email }}" {% if signed_in %}readonly{% else %}required{% endif %}>
+        </div>
+        {% if password_auth and not signed_in %}
+        <div class="field">
+          <label for="password">Password</label>
+          <input id="password" name="password" type="password" required maxlength="72"
+                 autocomplete="{{ 'new-password' if register else 'current-password' }}"
+                 {% if register %}minlength="8" aria-describedby="password-help"{% endif %}>
+          {% if register %}<p id="password-help" class="field-help">Use at least 8 characters.</p>{% endif %}
+        </div>
+        {% if register %}
+        <div class="field">
+          <label for="confirm-password">Confirm password</label>
+          <input id="confirm-password" name="confirm_password" type="password" autocomplete="new-password"
+                 required minlength="8" maxlength="72">
+        </div>
+        {% else %}
+        <p class="auth-recovery-link">
+          <a href="{{ url_for('forgot_password', pro='1' if pro else none, shop=join.code if join else none) }}">Forgot password?</a>
+        </p>
+        {% endif %}
+        {% endif %}
+        <button type="submit" name="action" value="password">{{ 'Register business' if signed_in else 'Send sign-in link' if not password_auth else 'Create account' if register else 'Log in' }}</button>
       </form>
-      {% if not signed_in and not join %}
+      {% if not signed_in and (password_auth or not join) %}
       <p class="switch-page">
-        {% if register %}Already registered? <a href="{{ url_for('pro_login' if pro else 'login') }}">Login</a>
-        {% else %}New here? <a href="{{ url_for('pro_register' if pro else 'register') }}">Register</a>{% endif %}
+        {% if register %}
+          Already registered? <a href="{{ url_for('join_program', code=join.code, mode='login') if join else url_for('pro_login' if pro else 'login') }}">Log in</a>
+        {% else %}
+          New here? <a href="{{ url_for('join_program', code=join.code) if join else url_for('pro_register' if pro else 'register') }}">Register</a>
+        {% endif %}
       </p>
       {% endif %}
       {% endif %}

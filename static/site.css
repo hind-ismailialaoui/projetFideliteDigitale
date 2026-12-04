@@ -1405,6 +1405,63 @@
   font-size: 0.8125rem;
 }
 
+.sogra-access .auth-card .field input[aria-invalid="true"] {
+  border-color: #b42330;
+}
+
+.sogra-access .auth-card .field input[aria-invalid="true"]:focus {
+  box-shadow: 0 0 0 2px #b4233026;
+}
+
+.auth-field-error {
+  margin: 0.4rem 0 0;
+  color: #b42330;
+  font-size: 0.875rem;
+  line-height: 1.4;
+}
+
+.sogra-access .auth-card button.auth-google {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 0.65rem;
+  margin: 0;
+  border: 1px solid #747775;
+  background: white;
+  color: #1f1f1f;
+}
+
+.sogra-access .auth-card button.auth-google:hover {
+  background: #f5f7fb;
+}
+
+.auth-siret {
+  margin-bottom: 1rem;
+}
+
+.auth-divider {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin: 0.85rem 0;
+  color: var(--site-muted);
+  font-size: 0.875rem;
+}
+
+.auth-divider::before,
+.auth-divider::after {
+  flex: 1;
+  height: 1px;
+  background: var(--site-line);
+  content: "";
+}
+
+.auth-recovery-link {
+  margin: 0.75rem 0 0;
+  text-align: right;
+  font-size: 0.875rem;
+}
+
 @media (max-width: 760px) {
   .pro-overview {
     grid-template-areas: "title" "scan" "card" "insights";

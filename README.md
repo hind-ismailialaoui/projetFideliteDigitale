@@ -1,17 +1,22 @@
 # SOGRA
 
-Flask pages for a digital loyalty card with passwordless email sign-in.
+Flask pages for a digital loyalty card with Google and email/password sign-in.
 
 ## Local setup
 
 1. Install dependencies with `python3 -m pip install -r requirements.txt`.
 2. Create `.env` from `.env.example`. Set `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`,
    and a stable random `FLASK_SECRET_KEY`.
-3. In Supabase, enable the Email provider and new signups. Under **Authentication**
+3. In Supabase, enable the Email provider, new signups and **Confirm email**. Under **Authentication**
    → **URL Configuration** → **Redirect URLs**, add
-   `http://127.0.0.1:5001/auth/confirm`. Use the default confirmation and
-   magic-link emails with their confirmation URL.
-4. Run `python3 app.py` and open `http://127.0.0.1:5001`.
+   `http://127.0.0.1:5001/auth/confirm`. Keep the confirmation URL in the
+   signup and password recovery email templates.
+4. To enable **Continue with Google**, create a Web OAuth client in Google Auth
+   Platform. Add the Google callback shown in Supabase's Google provider settings
+   as an authorized redirect URI in Google. Save the client ID and secret in
+   Supabase and enable Google there. Follow the
+   [Supabase Google setup guide](https://supabase.com/docs/guides/auth/social-sign-in/auth-google).
+5. Run `python3 app.py` and open `http://127.0.0.1:5001`.
 
 Use the same address (including the host and port) to request and open the link.
 When deploying, set `AUTH_CALLBACK_URL` to the public HTTPS address ending in
@@ -19,8 +24,8 @@ When deploying, set `AUTH_CALLBACK_URL` to the public HTTPS address ending in
 
 [Supabase’s built-in email service](https://supabase.com/docs/guides/auth/auth-smtp)
 works for testing with project team email addresses and is limited to two
-messages per hour per project. To send sign-in links to customers outside
-the team, configure an SMTP provider in Supabase.
+messages per hour per project. To send signup confirmations and password resets
+to customers outside the team, configure an SMTP provider in Supabase.
 
 ## alwaysdata test deployment
 
@@ -45,14 +50,17 @@ the team, configure an SMTP provider in Supabase.
 ## Authentication
 
 - The public site links to **Login**, **Register** and **Pro**.
-- Both customer forms ask for an email address. **Register** can create an
-  account. **Login** only requests a link for an existing account.
-- Open the single-use link in the same browser used to request it. Supabase
-  confirms the address and redirects to `/auth/confirm`, which exchanges the
-  authorization code with PKCE and opens Home or Pro.
-- Customer sessions last up to 90 days from the last email sign-in. Pro access
-  requires a sign-in within the last 7 days, including access from a customer
-  session. The browser keeps a signed session cookie. SOGRA stores the Supabase
+- Customers can sign up and log in with Google or use their email address and
+  password. **Register** asks them to confirm the password and email address.
+  **Forgot password?** sends a password reset link.
+- Open signup and password reset links in the browser used to request them.
+  The `/auth/confirm` callback uses PKCE for Google, signup confirmations and
+  password resets. Reset links open a dedicated password form before login.
+- Customer and Pro accounts use different verified email addresses. SOGRA
+  checks the account type after authentication, including Google sign-in.
+  The same browser can hold both sessions. Customer sessions last up to 90
+  days from sign-in and Pro sessions last up to 7 days. The browser keeps a
+  signed session cookie. SOGRA stores the Supabase
   tokens in its private session database and renews them when the access token
   expires. Concurrent requests share the renewed tokens. A temporary outage
   returns a retryable error and preserves the session.
@@ -71,8 +79,9 @@ On Home, tap **+** to open the rear camera or choose a QR image. A recognized
 SOGRA code adds the card to the signed-in account and opens its confirmation.
 The printable shop QR opens the shop's loyalty card from the phone's Camera
 app when the customer is signed in. If this is their first visit to the shop,
-SOGRA creates their card and opens it. A signed-out customer can request an
-email link to sign in and complete their first-time profile before the card opens.
+SOGRA creates their card and opens it. A signed-out customer can continue with
+Google or use the email form. SOGRA resumes the scanned card after sign-in and
+first-time profile setup.
 Previously printed SOGRA codes still work in the in-app scanner.
 Scanning the same program again opens the existing card. Each card includes
 a customer QR and displays the saved stamp count. While a card is open, it
@@ -94,11 +103,11 @@ photos are decoded in the browser.
 ### SOGRA Pro
 
 Open `/pro` from the public site. On the Pro **Register** form, enter the
-professional email and the shop’s 14-digit French SIRET. SOGRA looks up the
-establishment before sending the link and shows the details it found. Open the
-link to go directly to the Pro dashboard. If you already have an active SOGRA
-session, you can register the shop with your verified email and SIRET.
-Returning merchants only enter their email on the Pro **Login** form. Under **My card**, the merchant can
+shop’s 14-digit French SIRET and continue with Google or a professional email
+and password. SOGRA looks up the establishment before creating the workspace.
+If you already have an active Pro session, you can register the shop with
+your verified email and SIRET. Returning merchants can log in with Google or
+their email and password. Under **My card**, the merchant can
 edit the suggested card title, choose 1–20 stamp spaces and add an optional reward.
 Merchants can set the card and stamp colors and upload a logo and banner.
 The Web and Apple Wallet previews update together as they edit and let them

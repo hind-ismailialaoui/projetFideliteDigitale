@@ -11,7 +11,7 @@ from datetime import date, datetime, timedelta
 from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import urlencode, urlsplit, urlunsplit
 from uuid import UUID
 
 import click
@@ -118,7 +118,7 @@ def protect_forms():
 @app.after_request
 def protect_auth_responses(response):
     if request.endpoint in {"login", "register", "pro_login", "pro_register", "pro_settings",
-                            "confirm_email", "join_program"}:
+                            "confirm_email", "join_program", "forgot_password", "reset_password"}:
         response.headers["Cache-Control"] = "private, no-store"
         response.headers["Referrer-Policy"] = "no-referrer"
     return response
@@ -170,14 +170,17 @@ def normalized_email(value):
         raise ValueError("Enter a valid email address.") from None
 
 
-def login_rate_limited(email):
+def login_rate_limited(email=None):
     now = int(time.time())
     with email_verification.database(app.config["EMAIL_VERIFICATION_DB"]) as connection:
         connection.execute("CREATE TABLE IF NOT EXISTS login_limits (bucket TEXT PRIMARY KEY, started INTEGER NOT NULL, attempts INTEGER NOT NULL)")
         connection.execute("BEGIN IMMEDIATE")
         connection.execute("DELETE FROM login_limits WHERE started <= ?", (now - 600,))
         # Limit account enumeration across browser sessions, without storing raw IPs.
-        for kind, value, maximum in (("email", email, 5), ("ip", request.remote_addr or "unknown", 20)):
+        limits = [("ip", request.remote_addr or "unknown", 20)]
+        if email:
+            limits.insert(0, ("email", email, 5))
+        for kind, value, maximum in limits:
             bucket = hmac.new(app.secret_key.encode(), (kind + value).encode(), hashlib.sha256).hexdigest()
             row = connection.execute("SELECT * FROM login_limits WHERE bucket = ?", (bucket,)).fetchone()
             if row and row["attempts"] >= maximum:
@@ -217,7 +220,7 @@ def join_program(code):
     program = loyalty.public_program(app.config["LOYALTY_DB"], code)
     if program is None:
         abort(404)
-    return email_form(register=True, join=program)
+    return email_form(register=request.args.get("mode") != "login", join=program)
 
 
 @app.route("/home")
@@ -610,7 +613,11 @@ def create_auth_session(access_token, refresh_token, *, pro=False, session_id=No
     )
 
 
-def browser_session_id():
+def session_key(pro):
+    return "pro_auth_session_id" if pro else "customer_auth_session_id"
+
+
+def legacy_browser_session_id():
     session_id = session.get("auth_session_id")
     if session_id:
         return session_id
@@ -668,7 +675,9 @@ def refresh_tokens(refresh_token):
 
 
 def authenticated_user(*, pro=False):
-    session_id = browser_session_id()
+    key = session_key(pro)
+    legacy = key not in session
+    session_id = legacy_browser_session_id() if legacy else session[key]
     if not session_id:
         return None
     path = auth_session_path()
@@ -681,12 +690,24 @@ def authenticated_user(*, pro=False):
             record = auth_sessions.renew(path, record, refresh_tokens)
             user = user_from_access_token(record["access_token"]) if record else None
         if verified_email(user):
+            try:
+                kind = check_account_type(user, pro=pro)
+                if legacy:
+                    was_pro = record["expires_at"] == record["pro_expires_at"]
+                    if (pro and not was_pro and kind != "pro") or (not pro and was_pro):
+                        return None
+                if not pro and kind is None:
+                    loyalty.register_customer(app.config["LOYALTY_DB"], user.id)
+            except loyalty.AccountTypeMismatch:
+                return None
+            if legacy:
+                session.pop("auth_session_id", None)
+                session[key] = session_id
             g.access_token = record["access_token"]
             return user
         if record:
             auth_sessions.revoke(path, session_id)
-    session.pop("auth_session_id", None)
-    session.pop("verified_pro_registration", None)
+    session.pop("auth_session_id" if legacy else key, None)
     return None
 
 
@@ -710,6 +731,15 @@ def customer_profile_complete(user):
     return metadata.get("customer_profile_completed") is True or bool(
         user_display_name(user) and metadata.get("city") and metadata.get("city_code")
     )
+
+
+def check_account_type(user, *, pro):
+    kind = loyalty.account_type(app.config["LOYALTY_DB"], user.id)
+    if pro and (kind == "customer" or (kind is None and customer_profile_complete(user))):
+        raise loyalty.AccountTypeMismatch("customer")
+    if not pro and kind == "pro":
+        raise loyalty.AccountTypeMismatch("pro")
+    return kind
 
 
 @app.get("/preview/home")
@@ -836,6 +866,75 @@ def request_email_link(email, *, register, verifier):
     )
 
 
+def request_password_email(email, verifier, *, password=None):
+    url, key = auth_settings()
+    details = {"email": email, "code_challenge": pkce_challenge(verifier), "code_challenge_method": "s256"}
+    endpoint = "recover" if password is None else "signup"
+    if password is not None:
+        details["password"] = password
+    response = auth_http().post(
+        f"{url}/auth/v1/{endpoint}", headers={"apikey": key},
+        params={"redirect_to": app.config["AUTH_CALLBACK_URL"]}, json=details,
+    )
+    response.raise_for_status()
+
+
+def google_authorize_url(verifier):
+    url, key = auth_settings()
+    settings = auth_http().get(f"{url}/auth/v1/settings", headers={"apikey": key})
+    settings.raise_for_status()
+    if not settings.json().get("external", {}).get("google"):
+        raise RuntimeError("Google sign-in is currently unavailable. Try again later.")
+    query = urlencode({
+        "provider": "google", "redirect_to": app.config["AUTH_CALLBACK_URL"],
+        "code_challenge": pkce_challenge(verifier), "code_challenge_method": "s256",
+        "prompt": "select_account",
+    })
+    return f"{url}/auth/v1/authorize?{query}"
+
+
+def new_password():
+    password = request.form.get("password", "")
+    if len(password) < 8 or len(password.encode("utf-8")) > 72:
+        raise ValueError("Use a password of at least 8 characters and at most 72 bytes.")
+    if password != request.form.get("confirm_password"):
+        raise ValueError("The passwords don’t match.")
+    return password
+
+
+def complete_login(result, *, pro, join_code=None, establishment=None, change_owner=None):
+    user = result.user
+    path = app.config["LOYALTY_DB"]
+    try:
+        kind = check_account_type(user, pro=pro)
+        if not pro and kind is None:
+            loyalty.register_customer(path, user.id)
+        if pro and establishment:
+            profile = loyalty.merchant_profile(path, user.id)
+            if not profile or not profile["email"]:
+                loyalty.save_merchant_profile(path, user.id, verified_email(user), establishment)
+    except sqlite3.OperationalError as error:
+        raise auth_sessions.AuthenticationUnavailable() from error
+    key = session_key(pro)
+    previous = session.get(key)
+    pending_recovery = session.get("password_recovery") or {}
+    session_id = create_auth_session(result.session.access_token, result.session.refresh_token, pro=pro)
+    auth_sessions.revoke(auth_session_path(), previous)
+    if pending_recovery.get("pro") == pro:
+        auth_sessions.revoke(auth_session_path(), pending_recovery["id"])
+        session.pop("password_recovery")
+    session.pop("email_auth", None)
+    session.permanent = True
+    session[key] = session_id
+    session.pop("verified_pro_registration" if pro else "join_code", None)
+    if change_owner:
+        flash("Sign-in email updated.", "success")
+        return redirect(url_for("pro_settings"))
+    if join_code:
+        session["join_code"] = join_code
+    return redirect(url_for("pro_dashboard" if pro else "home"))
+
+
 def email_form(*, register=False, pro=False, join=None):
     user = authenticated_user(pro=pro)
     email = verified_email(user) if user else request.form.get("email", "").strip()
@@ -852,12 +951,14 @@ def email_form(*, register=False, pro=False, join=None):
     page = {
         "pro": pro, "register": register, "signed_in": bool(user), "email": email[:254],
         "siret": siret[:32], "siret_locked": bool(profile), "contact_email": app.config["PRO_CONTACT_EMAIL"],
-        "join": join,
+        "join": join, "password_auth": True,
     }
     error, status = None, 200
     if request.method == "POST":
+        google = request.form.get("action") == "google"
+        use_password = not google and ("password" in request.form or request.form.get("action") == "password")
         try:
-            email = normalized_email(email)
+            email = None if google and not user else normalized_email(email)
             if login_rate_limited(email):
                 return render_template("email_auth.html", **page,
                                        error="Too many attempts. Please try again in 10 minutes."), 429
@@ -867,6 +968,31 @@ def email_form(*, register=False, pro=False, join=None):
                 return redirect(url_for(destination), code=303)
 
             verifier = secrets.token_urlsafe(48)
+            pending = {
+                "email": email, "verifier": verifier, "pro": pro, "register": register,
+                "establishment": establishment, "expires": int(time.time()) + 3600,
+                "join_code": join["code"] if join else None,
+            }
+            if google:
+                authorize_url = google_authorize_url(verifier)
+                session["email_auth"] = {**pending, "flow": "google"}
+                return redirect(authorize_url, code=303)
+            if use_password:
+                if register:
+                    request_password_email(email, verifier, password=new_password())
+                    session.permanent = True
+                    session["email_auth"] = {**pending, "flow": "signup"}
+                    return render_template("email_auth.html", **page, sent=True, confirmation=True,
+                                           establishment=establishment)
+                password = request.form.get("password", "")
+                if not password or len(password.encode("utf-8")) > 72:
+                    raise ValueError("Enter your password.")
+                result = auth_client().sign_in_with_password({"email": email, "password": password})
+                if not result.session or verified_email(result.user) != email:
+                    return render_template("email_auth.html", **page,
+                                           error="Check your email to confirm your account before signing in."), 401
+                return complete_login(result, pro=pro, join_code=pending["join_code"])
+
             response = request_email_link(email, register=register, verifier=verifier)
             if not response.is_success:
                 try:
@@ -879,18 +1005,31 @@ def email_form(*, register=False, pro=False, join=None):
                 if register or code not in {"otp_disabled", "user_not_found"}:
                     response.raise_for_status()
             session.permanent = True
-            session["email_auth"] = {
-                "email": email, "verifier": verifier, "pro": pro,
-                "establishment": establishment, "expires": int(time.time()) + 3600,
-                "join_code": join["code"] if join else None,
-            }
+            session["email_auth"] = pending
             return render_template("email_auth.html", **page, sent=True, establishment=establishment)
         except ValueError as exc:
             error, status = str(exc), 400
         except RuntimeError as exc:
             error, status = str(exc), 503
+        except AuthApiError as exc:
+            if exc.status == 429:
+                error, status = "Too many sign-in attempts. Please try again later.", 429
+            elif exc.code == "email_not_confirmed":
+                error, status = "Check your email to confirm your account before signing in.", 401
+            elif exc.status in {400, 401, 403, 422}:
+                error, status = "Check your email address and password.", 401
+            else:
+                error, status = "Unable to sign in. Please try again later.", 502
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 429:
+                error, status = "Too many email requests. Please try again later.", 429
+            elif use_password and register and exc.response.status_code in {400, 422}:
+                error, status = "Unable to create the account. Check your email and choose a stronger password.", 400
+            else:
+                error, status = "Unable to send a link. Please try again later." if not google else "Google sign-in is temporarily unavailable.", 502
         except httpx.HTTPError:
-            error, status = "Unable to send a link. Please try again later.", 502
+            error, status = ("Unable to sign in. Please try again later." if google or (use_password and not register)
+                             else "Unable to send a link. Please try again later."), 502
     return render_template("email_auth.html", **page, error=error), status
 
 
@@ -914,12 +1053,96 @@ def pro_register():
     return email_form(pro=True, register=True)
 
 
+def reset_login_destination(pro, join_code=None):
+    if join_code:
+        return "join_program", {"code": join_code, "mode": "login"}
+    return ("pro_login" if pro else "login"), {}
+
+
+@app.route("/forgot-password", methods=["GET", "POST"])
+def forgot_password():
+    pro = request.args.get("pro") == "1"
+    join_code = request.args.get("shop", "")
+    if pro or not re.fullmatch(loyalty.PROGRAM_CODE_PATTERN, join_code):
+        join_code = None
+    back, back_args = reset_login_destination(pro, join_code)
+    page = {"pro": pro, "back": back, "back_args": back_args, "mode": "request",
+            "email": request.form.get("email", "")[:254]}
+    if request.method == "GET":
+        return render_template("password_reset.html", **page)
+    try:
+        email = normalized_email(request.form.get("email", "").strip())
+        if login_rate_limited(email):
+            return render_template("password_reset.html", **page,
+                                   error="Too many attempts. Please try again in 10 minutes."), 429
+        verifier = secrets.token_urlsafe(48)
+        request_password_email(email, verifier)
+        session.permanent = True
+        session["email_auth"] = {
+            "flow": "recovery", "email": email, "verifier": verifier, "pro": pro, "establishment": None,
+            "expires": int(time.time()) + 3600, "join_code": join_code,
+        }
+        return render_template("password_reset.html", **page, sent=True)
+    except ValueError as exc:
+        return render_template("password_reset.html", **page, error=str(exc)), 400
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code == 429:
+            return render_template("password_reset.html", **page,
+                                   error="Too many requests. Please try again later."), 429
+        return render_template("password_reset.html", **page,
+                               error="Unable to send a reset link. Please try again later."), 502
+    except (httpx.HTTPError, RuntimeError):
+        return render_template("password_reset.html", **page,
+                               error="Unable to send a reset link. Please try again later."), 502
+
+
+@app.route("/reset-password", methods=["GET", "POST"])
+def reset_password():
+    recovery = session.get("password_recovery") or {}
+    pro, join_code = recovery.get("pro", False), recovery.get("join_code")
+    back, back_args = reset_login_destination(pro, join_code)
+    retry = url_for("forgot_password", pro="1" if pro else None, shop=join_code)
+    record = auth_sessions.get(auth_session_path(), recovery.get("id"))
+    if not record:
+        session.pop("password_recovery", None)
+        return redirect(retry)
+    page = {"pro": pro, "back": back, "back_args": back_args, "mode": "change"}
+    if request.method == "GET":
+        return render_template("password_reset.html", **page)
+    try:
+        password = new_password()
+        url, key = auth_settings()
+        response = auth_http().put(
+            f"{url}/auth/v1/user", json={"password": password},
+            headers={"apikey": key, "Authorization": f"Bearer {record['access_token']}"},
+        )
+        response.raise_for_status()
+    except ValueError as exc:
+        return render_template("password_reset.html", **page, error=str(exc)), 400
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code in {401, 403}:
+            auth_sessions.revoke(auth_session_path(), recovery["id"])
+            session.pop("password_recovery", None)
+            return redirect(retry)
+        if exc.response.status_code in {400, 422}:
+            return render_template("password_reset.html", **page, error="Choose a different password."), 400
+        return render_template("password_reset.html", **page,
+                               error="Unable to reset your password. Please try again later."), 502
+    except (httpx.HTTPError, RuntimeError):
+        return render_template("password_reset.html", **page,
+                               error="Unable to reset your password. Please try again later."), 502
+    end_browser_session(pro=pro)
+    flash("Password updated. Log in with your new password.", "success")
+    return redirect(url_for(back, **back_args), code=303)
+
+
 @app.get("/auth/confirm")
 def confirm_email():
     pending = session.get("email_auth")
     code = request.args.get("code")
     join_code = pending.get("join_code") if pending else None
     change_owner = pending.get("email_change_owner") if pending else None
+    flow = pending.get("flow") if pending else None
     back = "join_program" if join_code else "pro_login" if pending and pending["pro"] else "login"
     if change_owner:
         back = "pro_settings"
@@ -934,32 +1157,47 @@ def confirm_email():
             })
         except (AuthError, httpx.HTTPError, RuntimeError):
             result = None
-        if (result and result.session and verified_email(result.user) == pending["email"]
+        email = verified_email(result.user) if result and result.session else None
+        if (email and (flow == "google" or email == pending["email"])
                 and (not change_owner or result.user.id == change_owner)):
-            previous = browser_session_id()
-            session_id = create_auth_session(
-                result.session.access_token, result.session.refresh_token, pro=pending["pro"],
-            )
-            auth_sessions.revoke(auth_session_path(), previous)
-            session.clear()
-            session.permanent = True
-            session["auth_session_id"] = session_id
-            if change_owner:
-                flash("Sign-in email updated.", "success")
-                return redirect(url_for("pro_settings"))
-            if join_code:
-                session["join_code"] = join_code
-            if establishment := pending["establishment"]:
-                try:
-                    loyalty.save_merchant_profile(
-                        app.config["LOYALTY_DB"], result.user.id, pending["email"], establishment,
+            try:
+                if flow == "recovery":
+                    check_account_type(result.user, pro=pending["pro"])
+                    previous = session.get("password_recovery") or {}
+                    session_id = auth_sessions.create(
+                        auth_session_path(), result.session.access_token, result.session.refresh_token,
+                        expires_at=int(time.time()) + 900, pro_expires_at=0,
                     )
-                except sqlite3.OperationalError:
-                    # The link is already consumed. Retry the profile write on the dashboard.
-                    session["verified_pro_registration"] = {
-                        "email": pending["email"], "establishment": establishment,
-                    }
-            return redirect(url_for("pro_dashboard" if pending["pro"] else "home"))
+                    auth_sessions.revoke(auth_session_path(), previous.get("id"))
+                    session.pop("email_auth", None)
+                    session["password_recovery"] = {"id": session_id, "pro": pending["pro"], "join_code": join_code}
+                    return redirect(url_for("reset_password"))
+                return complete_login(result, pro=pending["pro"], join_code=join_code,
+                                      establishment=pending["establishment"], change_owner=change_owner)
+            except loyalty.AccountTypeMismatch as error:
+                session.pop("email_auth", None)
+                back_args = {}
+                if flow == "recovery":
+                    back, back_args = "forgot_password", {"pro": "1" if pending["pro"] else None, "shop": join_code}
+                elif join_code:
+                    back_args = {"code": join_code, "mode": None if pending.get("register") else "login"}
+                elif pending.get("register"):
+                    back = "pro_register" if pending["pro"] else "register"
+                return render_template(
+                    "email_auth.html", pro=pending["pro"], title="Use a different email",
+                    message=str(error), back=back, back_args=back_args, back_label="Try another email",
+                ), 403
+    if flow == "google":
+        if pending.get("register") and not join_code:
+            back = "pro_register" if pending["pro"] else "register"
+        return render_template("email_auth.html", title="Google sign-in wasn’t completed",
+                               message="Return to SOGRA to try again.", back=back,
+                               back_args={"code": join_code} if join_code else {}), 400
+    if flow == "recovery":
+        return render_template("email_auth.html", title="This reset link couldn’t be opened",
+                               message="Request a new link and open it in the same browser.",
+                               back="forgot_password", back_args={"pro": "1" if pending["pro"] else None,
+                                                                  "shop": join_code}), 400
     return render_template(
         "email_auth.html", title="This link couldn’t sign you in",
         message="Open the latest email in the browser where you requested the link, or request a new link.",
@@ -967,17 +1205,31 @@ def confirm_email():
     ), 400
 
 
+def end_browser_session(*, pro):
+    key = session_key(pro)
+    auth_sessions.revoke(auth_session_path(), session.pop(key, None))
+    if "auth_session_id" in session or "access_token" in session:
+        authenticated_user(pro=pro)
+        auth_sessions.revoke(auth_session_path(), session.pop(key, None))
+    pending = session.get("email_auth") or {}
+    if pending.get("pro") == pro:
+        session.pop("email_auth")
+    recovery = session.get("password_recovery") or {}
+    if recovery.get("pro") == pro:
+        auth_sessions.revoke(auth_session_path(), recovery["id"])
+        session.pop("password_recovery")
+    session.pop("verified_pro_registration" if pro else "join_code", None)
+
+
 @app.post("/logout")
 def logout():
-    auth_sessions.revoke(auth_session_path(), browser_session_id())
-    session.clear()
+    end_browser_session(pro=False)
     return redirect(url_for("login"))
 
 
 @app.post("/pro/logout")
 def pro_logout():
-    auth_sessions.revoke(auth_session_path(), browser_session_id())
-    session.clear()
+    end_browser_session(pro=True)
     return redirect(url_for("pro_login"))
 
 

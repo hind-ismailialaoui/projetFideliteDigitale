@@ -6,13 +6,14 @@ from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier, Event
 from pathlib import Path
 from types import SimpleNamespace
+from urllib.parse import parse_qs, urlsplit
 from unittest.mock import patch
 from uuid import UUID
 
 import httpx
 from supabase_auth.errors import AuthApiError
 
-from app import app, auth_session_path, request_email_link, request_pro_email_change
+from app import app, auth_session_path, request_email_link, request_password_email, request_pro_email_change
 import auth_sessions
 import loyalty
 
@@ -62,11 +63,15 @@ class AuthTests(unittest.TestCase):
             token = session.setdefault('csrf_token', 'test-csrf-token')
         return client.post(path, data={'csrf_token': token, **data})
 
-    def test_customer_forms_ask_only_for_email(self):
+    def test_customer_and_pro_forms_offer_google_and_password(self):
         for path in ('/register', '/login', '/pro/login'):
             form = self.client.get(path).data
             self.assertIn(b'name="email"', form)
-            for field in ('phone', 'recovery_email', 'city', 'display_name', 'siret', 'password'):
+            self.assertIn(b'Continue with Google', form)
+            self.assertIn(b'name="password"', form)
+            self.assertEqual(b'name="confirm_password"' in form, path == '/register')
+            self.assertEqual(b'Forgot password?' in form, path != '/register')
+            for field in ('phone', 'recovery_email', 'city', 'display_name', 'siret'):
                 self.assertNotIn(f'name="{field}"'.encode(), form)
         self.assertEqual(self.client.get('/verify-code').status_code, 404)
         self.assertEqual(self.client.get('/account-recovery').status_code, 404)
@@ -97,6 +102,181 @@ class AuthTests(unittest.TestCase):
             params={'redirect_to': self.CALLBACK},
             json={'email': self.EMAIL, 'code_challenge': challenge, 'code_challenge_method': 's256'},
         )
+
+    def test_password_emails_send_the_pkce_challenge(self):
+        challenge = base64.urlsafe_b64encode(hashlib.sha256(b'verifier').digest()).decode().rstrip('=')
+        with patch('app.auth_settings', return_value=('https://project.supabase.co', 'test-key')):
+            with patch('app.auth_http') as client:
+                for endpoint, password in (('signup', 'valid-long-password'), ('recover', None)):
+                    request_password_email(self.EMAIL, 'verifier', password=password)
+                    details = {'email': self.EMAIL, 'code_challenge': challenge, 'code_challenge_method': 's256'}
+                    if password is not None:
+                        details['password'] = password
+                    client.return_value.post.assert_called_with(
+                        f'https://project.supabase.co/auth/v1/{endpoint}', headers={'apikey': 'test-key'},
+                        params={'redirect_to': self.CALLBACK}, json=details,
+                    )
+
+    def test_google_is_enabled_and_persists_the_scanned_shop_across_callback(self):
+        code = loyalty.program_qr(self.database, 'bakery', 'My Card').removeprefix(loyalty.QR_PREFIX)
+        path = f'/join/{code}?mode=login'
+        with patch('app.auth_settings', return_value=('https://project.supabase.co', 'test-key')):
+            with patch('app.auth_http') as client:
+                client.return_value.get.return_value = self.provider_response(200, external={'google': False})
+                self.assertEqual(self.post(path, action='google').status_code, 503)
+                client.return_value.get.return_value = self.provider_response(200, external={'google': True})
+                start = self.post(path, action='google')
+        self.assertEqual(start.status_code, 303)
+        redirect_url = urlsplit(start.location)
+        self.assertEqual(redirect_url.path, '/auth/v1/authorize')
+        with self.client.session_transaction() as browser:
+            verifier = browser['email_auth']['verifier']
+        query = parse_qs(redirect_url.query)
+        self.assertEqual(query['provider'], ['google'])
+        self.assertEqual(query['redirect_to'], [self.CALLBACK])
+        self.assertEqual(query['code_challenge_method'], ['s256'])
+        self.assertEqual(query['prompt'], ['select_account'])
+        self.assertEqual(query['code_challenge'], [
+            base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip('='),
+        ])
+        self.assertEqual(app.test_client().get('/auth/confirm?code=google-code').status_code, 400)
+        self.auth.exchange_code_for_session.assert_not_called()
+        self.assertEqual(self.client.get('/auth/confirm?code=google-code').location, '/home')
+        with self.client.session_transaction() as browser:
+            self.assertEqual(browser['join_code'], code)
+
+    def test_google_pro_registration_requires_siret_and_keeps_existing_business(self):
+        details = {'siret': '12345678901234', 'name': 'Bakery', 'trade_name': ''}
+        with patch('app.google_authorize_url', return_value='https://auth.example.org/authorize') as authorize:
+            with patch('app.business_registry.verify_siret', side_effect=ValueError('Enter your SIRET.')):
+                self.assertEqual(self.post('/pro/register', action='google').status_code, 400)
+            authorize.assert_not_called()
+            with patch('app.business_registry.verify_siret', return_value=details):
+                self.assertEqual(self.post('/pro/register', action='google', siret=details['siret']).status_code, 303)
+            self.assertEqual(self.client.get('/auth/confirm?code=google').location, '/pro')
+            self.assertEqual(loyalty.merchant_profile(self.database, self.user.id)['siret'], details['siret'])
+            self.post('/pro/logout')
+            with patch('app.business_registry.verify_siret', return_value={**details, 'siret': '98765432109876'}):
+                self.assertEqual(self.post('/pro/register', action='google', siret='98765432109876').status_code, 303)
+            self.assertEqual(self.client.get('/auth/confirm?code=google-again').location, '/pro')
+            self.assertEqual(loyalty.merchant_profile(self.database, self.user.id)['siret'], details['siret'])
+
+    @patch('app.google_authorize_url', return_value='https://auth.example.org/authorize')
+    def test_existing_google_merchant_cannot_sign_in_as_customer_or_join_from_qr(self, authorize):
+        details = {'siret': '12345678901234', 'name': 'Bakery', 'trade_name': ''}
+        loyalty.save_merchant_profile(self.database, self.user.id, self.EMAIL, details)
+        code = loyalty.program_qr(self.database, 'bakery', 'Bakery').removeprefix(loyalty.QR_PREFIX)
+        join_url = f'/join/{code}'
+        self.post('/pro/login', action='google')
+        self.assertEqual(self.client.get('/auth/confirm?code=pro-google').location, '/pro')
+        self.assertIn(b'Email address', self.client.get('/login').data)
+        self.assertEqual(self.client.get('/account').location, '/login')
+
+        for endpoint in ('/login', '/register', join_url):
+            self.assertEqual(self.post(endpoint, action='google').status_code, 303)
+            result = self.client.get('/auth/confirm?code=wrong-space')
+            self.assertEqual(result.status_code, 403)
+            self.assertIn(b'This email belongs to a Pro account.', result.data)
+            self.assertIn(f'href="{endpoint}"'.encode(), result.data)
+        self.auth.sign_in_with_password.return_value = self.auth.exchange_code_for_session.return_value
+        password_attempt = self.post('/login', email=self.EMAIL, password='valid-long-password')
+        self.assertIn(b'This email belongs to a Pro account.', password_attempt.data)
+        self.assertEqual(loyalty.cards_for(self.database, self.user.id), [])
+        self.assertEqual(self.client.get('/pro/login').location, '/pro')
+
+        customer = SimpleNamespace(
+            id='personal', email='personal@example.org', email_confirmed_at='2026-01-01',
+            user_metadata={'display_name': 'Alex', 'customer_profile_completed': True},
+        )
+        self.auth.exchange_code_for_session.return_value = SimpleNamespace(
+            user=customer, session=SimpleNamespace(access_token='personal-access', refresh_token='personal-refresh'),
+        )
+        self.auth.get_user.side_effect = lambda token: SimpleNamespace(
+            user=customer if token == 'personal-access' else self.user,
+        )
+        self.post(join_url, action='google')
+        self.assertEqual(self.client.get('/auth/confirm?code=personal-google').location, '/home')
+        self.assertEqual(self.client.get('/home').status_code, 200)
+        self.assertEqual(len(loyalty.cards_for(self.database, customer.id)), 1)
+        self.assertEqual(self.client.get('/pro/login').location, '/pro')
+        with self.client.session_transaction() as browser:
+            merchant_session = browser['pro_auth_session_id']
+        self.post('/pro/logout')
+        self.assertIsNone(auth_sessions.get(auth_session_path(), merchant_session))
+        self.assertEqual(self.client.get('/home').status_code, 200)
+        self.assertEqual(self.client.get('/pro/login').status_code, 200)
+        self.post('/logout')
+        self.assertEqual(self.client.get('/home').location, '/login')
+
+    @patch('app.google_authorize_url', return_value='https://auth.example.org/authorize')
+    @patch('app.business_registry.verify_siret', return_value={'siret': '12345678901234'})
+    def test_google_customer_email_is_reserved_before_profile_setup(self, registry, authorize):
+        self.post('/register', action='google')
+        self.assertEqual(self.client.get('/auth/confirm?code=customer-google').location, '/home')
+        self.assertEqual(self.client.get('/home').location, '/account')
+        self.assertEqual(self.client.get('/pro').location, '/pro/login')
+        self.post('/pro/register', action='google', siret='12345678901234')
+        result = self.client.get('/auth/confirm?code=wrong-space')
+        self.assertEqual(result.status_code, 403)
+        self.assertIn(b'This email belongs to a customer account.', result.data)
+        self.assertIsNone(loyalty.merchant_profile(self.database, self.user.id))
+        self.assertEqual(self.client.get('/home').location, '/account')
+
+    def test_legacy_merchant_session_cannot_open_customer_account(self):
+        loyalty.save_merchant_profile(self.database, self.user.id, self.EMAIL, {'siret': '12345678901234'})
+        self.user.user_metadata = {'customer_profile_completed': True}
+        session_id = auth_sessions.create(
+            auth_session_path(), 'access', 'refresh', expires_at=4102444800, pro_expires_at=4102444800,
+        )
+        with self.client.session_transaction() as browser:
+            browser['auth_session_id'] = session_id
+        self.assertEqual(self.client.get('/login').status_code, 200)
+        self.assertEqual(self.client.get('/account').location, '/login')
+        self.assertEqual(self.client.get('/pro/login').location, '/pro')
+        with self.client.session_transaction() as browser:
+            self.assertEqual(browser['pro_auth_session_id'], session_id)
+            self.assertNotIn('auth_session_id', browser)
+
+    def test_password_signup_checks_confirmation_and_waits_for_verified_email(self):
+        with patch('app.request_password_email') as send:
+            data = {'email': self.EMAIL, 'password': 'valid-long-password'}
+            self.assertEqual(self.post('/register', **data, confirm_password='bad-mismatch').status_code, 400)
+            send.assert_not_called()
+            response = self.post('/register', **data, confirm_password=data['password'])
+        self.assertIn(b'confirmation link', response.data)
+        self.assertEqual(send.call_args.kwargs['password'], data['password'])
+        self.assertEqual(self.client.get('/home').location, '/login')
+        self.assertEqual(self.client.get('/auth/confirm?code=signup-code').location, '/home')
+
+    def test_password_login_returns_to_the_scanned_shop_and_requires_verified_email(self):
+        shop = loyalty.program_qr(self.database, 'bakery', 'My Card').removeprefix(loyalty.QR_PREFIX)
+        path = f'/join/{shop}?mode=login'
+        self.auth.sign_in_with_password.return_value = self.auth.exchange_code_for_session.return_value
+        self.user.email_confirmed_at = None
+        self.assertEqual(self.post(path, email=self.EMAIL, password='valid-long-password').status_code, 401)
+        self.user.email_confirmed_at = '2026-01-01'
+        self.assertEqual(self.post(path, email=self.EMAIL, password='valid-long-password').location, '/home')
+        with self.client.session_transaction() as browser:
+            self.assertEqual(browser['join_code'], shop)
+
+    def test_password_recovery_is_same_browser_and_cannot_open_an_account(self):
+        with patch('app.request_password_email'):
+            page = self.post('/forgot-password?pro=1', email=self.EMAIL)
+        self.assertIn(b'password reset link', page.data)
+        self.assertEqual(app.test_client().get('/auth/confirm?code=recovery').status_code, 400)
+        self.assertEqual(self.client.get('/auth/confirm?code=recovery').location, '/reset-password')
+        self.assertEqual(self.client.get('/pro').location, '/pro/login')
+        self.assertEqual(self.client.get('/home').location, '/login')
+        self.assertIn(b'Choose a new password', self.client.get('/reset-password').data)
+        with patch('app.auth_settings', return_value=('https://project.supabase.co', 'test-key')):
+            with patch('app.auth_http') as client:
+                result = self.post('/reset-password', password='new-long-password', confirm_password='new-long-password')
+        self.assertEqual(result.location, '/pro/login')
+        client.return_value.put.assert_called_once_with(
+            'https://project.supabase.co/auth/v1/user', json={'password': 'new-long-password'},
+            headers={'apikey': 'test-key', 'Authorization': 'Bearer access'},
+        )
+        self.assertEqual(self.client.get('/reset-password').location, '/forgot-password')
 
     def test_registration_collects_customer_profile_once_before_showing_cards(self):
         self.assertEqual(self.client.get('/home').location, '/login')
@@ -147,7 +327,7 @@ class AuthTests(unittest.TestCase):
         path = f'/join/{code}'
         landing = self.client.get(path)
         self.assertIn(b'My Card', landing.data)
-        self.assertIn(b'Send sign-in link', landing.data)
+        self.assertIn(b'Continue with Google', landing.data)
         self.assertEqual(self.client.get('/join/unknown').status_code, 404)
         self.assertFalse(loyalty.cards_for(self.database, self.user.id))
         sent = self.post(path, email=self.EMAIL)
@@ -275,14 +455,16 @@ class AuthTests(unittest.TestCase):
             'display_name': 'Alex', 'city': 'Lyon', 'city_code': '69123', 'customer_profile_completed': True,
         })
 
-    def sign_in(self, path='/login'):
-        self.user.user_metadata = {'customer_profile_completed': True}
-        self.post(path, email=self.EMAIL)
+    def sign_in(self, path='/login', *, email=None):
+        pro = path == '/pro/login'
+        if not pro:
+            self.user.user_metadata = {'customer_profile_completed': True}
+        self.post(path, email=email or self.EMAIL)
         self.client.get('/auth/confirm?code=login-code')
         with self.client.session_transaction() as session:
             self.assertNotIn('access_token', session)
             self.assertNotIn('refresh_token', session)
-            return session['auth_session_id']
+            return session['pro_auth_session_id' if pro else 'customer_auth_session_id']
 
     def expired_access_token(self, token):
         if token == 'access':
@@ -301,7 +483,7 @@ class AuthTests(unittest.TestCase):
         self.assertEqual(self.client.get('/home').status_code, 200)
         self.auth.refresh_session.assert_called_once_with('refresh')
         with self.client.session_transaction() as session:
-            self.assertEqual(session['auth_session_id'], session_id)
+            self.assertEqual(session['customer_auth_session_id'], session_id)
         record = auth_sessions.get(auth_session_path(), session_id)
         self.assertEqual((record['access_token'], record['refresh_token']), ('new-access', 'new-refresh'))
         self.assertEqual(self.client.get('/home').status_code, 200)
@@ -314,7 +496,7 @@ class AuthTests(unittest.TestCase):
         self.assertEqual(outage.status_code, 503)
         self.auth.refresh_session.assert_not_called()
         with self.client.session_transaction() as session:
-            self.assertEqual(session['auth_session_id'], session_id)
+            self.assertEqual(session['customer_auth_session_id'], session_id)
         self.set_refreshed_tokens()
         self.auth.refresh_session.side_effect = httpx.ReadTimeout('Temporary network error')
         response = self.post('/loyalty/scan', qr='invalid')
@@ -332,25 +514,31 @@ class AuthTests(unittest.TestCase):
         self.assertEqual(self.client.get('/pro').location, '/pro/login')
         self.assertIsNone(auth_sessions.get(auth_session_path(), session_id))
         with self.client.session_transaction() as session:
-            self.assertNotIn('auth_session_id', session)
+            self.assertNotIn('pro_auth_session_id', session)
 
-    def test_pro_expires_earlier_even_after_signing_in_as_a_customer(self):
+    def test_pro_session_expires_without_signing_out_the_customer(self):
         session_id = self.sign_in()
         record = auth_sessions.get(auth_session_path(), session_id)
         self.assertEqual(record['expires_at'] - record['pro_expires_at'], 83 * 86400)
+        merchant = SimpleNamespace(
+            id='merchant', email='shop@example.org', email_confirmed_at='2026-01-01', user_metadata={},
+        )
+        self.auth.exchange_code_for_session.return_value = SimpleNamespace(
+            user=merchant, session=SimpleNamespace(access_token='pro-access', refresh_token='pro-refresh'),
+        )
+        self.auth.get_user.side_effect = lambda token: SimpleNamespace(
+            user=merchant if token == 'pro-access' else self.user,
+        )
+        self.assertEqual(self.client.get('/pro').location, '/pro/login')
+        pro_session_id = self.sign_in('/pro/login', email=merchant.email)
+        record = auth_sessions.get(auth_session_path(), pro_session_id)
+        self.assertEqual(record['expires_at'], record['pro_expires_at'])
         with auth_sessions.database(auth_session_path()) as connection:
-            connection.execute("UPDATE browser_sessions SET pro_expires_at = 0 WHERE id = ?", (session_id,))
+            connection.execute("UPDATE browser_sessions SET expires_at = 0 WHERE id = ?", (pro_session_id,))
         self.assertEqual(self.client.get('/pro').location, '/pro/login')
         self.assertEqual(self.client.get('/pro/login').status_code, 200)
         self.assertEqual(self.client.get('/home').status_code, 200)
-        new_session_id = self.sign_in('/pro/login')
-        self.assertNotEqual(session_id, new_session_id)
-        self.assertIsNone(auth_sessions.get(auth_session_path(), session_id))
-        record = auth_sessions.get(auth_session_path(), new_session_id)
-        self.assertEqual(record['expires_at'], record['pro_expires_at'])
-        with auth_sessions.database(auth_session_path()) as connection:
-            connection.execute("UPDATE browser_sessions SET expires_at = 0 WHERE id = ?", (new_session_id,))
-        self.assertEqual(self.client.get('/home').location, '/login')
+        self.assertIsNotNone(auth_sessions.get(auth_session_path(), session_id))
         self.auth.refresh_session.assert_not_called()
 
     def test_concurrent_requests_refresh_the_same_session_only_once(self):
@@ -419,7 +607,7 @@ class AuthTests(unittest.TestCase):
         self.assertEqual(self.client.get('/home').status_code, 200)
         with self.client.session_transaction() as session:
             self.assertNotIn('refresh_token', session)
-            self.assertTrue(session['auth_session_id'].startswith('legacy-'))
+            self.assertTrue(session['customer_auth_session_id'].startswith('legacy-'))
         self.post('/logout')
         self.client.set_cookie('session', previous_cookie)
         self.assertEqual(self.client.get('/home').location, '/login')

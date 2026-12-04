@@ -176,7 +176,7 @@ class ProTests(unittest.TestCase):
         self.assertTrue(download.headers['Content-Disposition'].startswith('attachment;'))
 
         program = loyalty.merchant_program(self.database, 'merchant-1')
-        authenticate.return_value = SimpleNamespace(id='merchant-2', user_metadata={
+        authenticate.return_value = SimpleNamespace(id='customer-2', user_metadata={
             'display_name': 'Alex', 'customer_profile_completed': True,
         })
         self.assertEqual(self.client.get('/pro/qr.png').status_code, 404)
@@ -184,8 +184,9 @@ class ProTests(unittest.TestCase):
         self.assertEqual(card['name'], 'Maison Canelle Rewards')
         self.assertEqual(card['stamp_goal'], 12)
         self.assertEqual(card['reward'], 'Coffee and cake')
-        self.assertEqual(loyalty.owned_card(self.database, 'merchant-2', card['id'])['stamp_goal'], 12)
-        loyalty.save_merchant_profile(self.database, 'merchant-2', self.EMAIL, self.ESTABLISHMENT)
+        self.assertEqual(loyalty.owned_card(self.database, 'customer-2', card['id'])['stamp_goal'], 12)
+        authenticate.return_value = SimpleNamespace(id='merchant-2')
+        loyalty.save_merchant_profile(self.database, 'merchant-2', 'other-shop@example.org', self.ESTABLISHMENT)
         self.assertEqual(self.post('/pro', business_name='Maison Canelle').status_code, 303)
         self.assertNotEqual(self.client.get('/pro/qr.png').data, first_qr.data)
 
