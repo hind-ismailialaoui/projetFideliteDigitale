@@ -107,6 +107,11 @@ and applies the saved design to existing customer cards. Creating the card gener
 shop QR, available as a PNG. Saving settings later keeps the enrollment QR and
 customer card identifiers. Cards start with zero stamps.
 
+**Settings** on the Pro dashboard shows the registered business details and
+lets the merchant request a new sign-in email. Follow the confirmation links
+from Supabase in the same browser. The verified email updates on the original
+account, which keeps its program, QR code and loyalty history.
+
 After saving the card, tap **Scan** on the Pro dashboard and scan the QR
 shown on the customer's card. Each scan adds one stamp to a card in that
 merchant's program. Repeating the same request counts once, and the card

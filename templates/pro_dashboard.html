@@ -10,18 +10,24 @@
   <script defer src="{{ url_for('static', filename='vendor/jsQR-1.4.0.js') }}"></script>
   <script type="module" src="{{ url_for('static', filename='pro-stamps.js') }}"></script>
 </head>
-<body class="sogra-site sogra-pro">
+<body class="sogra-site sogra-pro pro-dashboard-page">
+  {% set show_pro_settings = true %}
   {% include '_pro_header.html' %}
   <main class="site-container pro-overview" aria-label="Pro dashboard">
+    {% set establishment = profile.establishment %}
+    <h1 class="pro-overview-title">{{ (establishment.trade_name or establishment.name) if establishment else program.name }}</h1>
     <button class="pro-scan" id="scan-customer" type="button" aria-haspopup="dialog" aria-controls="stamp-dialog">
-      <span class="pro-scan-icon" aria-hidden="true"><span></span></span>
-      <strong>Scan</strong>
-      <span>Customer card or reward</span>
+      <span class="pro-scan-symbol" aria-hidden="true"><span class="pro-scan-icon"><span></span></span></span>
+      <span class="pro-scan-label">
+        <strong>Scan customer QR</strong>
+        <span>Loyalty card or reward</span>
+      </span>
+      <span class="pro-overview-arrow" aria-hidden="true">→</span>
     </button>
     <a class="pro-overview-link pro-overview-card" href="{{ url_for('pro_card') }}">
       <div>
         <strong>My card</strong>
-        <span>{{ program.name }}</span>
+        <span>Design, reward and shop QR</span>
       </div>
       <span class="pro-overview-arrow" aria-hidden="true">→</span>
     </a>

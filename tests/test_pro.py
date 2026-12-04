@@ -145,12 +145,15 @@ class ProTests(unittest.TestCase):
         self.assertEqual(response.status_code, 303)
         self.assertEqual(response.location, '/pro/card')
         overview = self.client.get('/pro').data
-        for value in (b'Maison Canelle', self.SIRET.encode(), b'href="/pro/card"',
-                      b'href="/pro/rewards"', b'id="scan-customer"', b'aria-label="Settings"'):
+        for value in (b'Maison Canelle', b'href="/pro/card"', b'href="/pro/rewards"',
+                      b'id="scan-customer"', b'href="/pro/settings"'):
             self.assertIn(value, overview)
         self.assertNotIn(b'href="/home"', overview)
         self.assertNotIn(b'id="card-settings"', overview)
         editor = self.client.get('/pro/card').data
+        self.assertNotIn(b'href="/pro/settings"', editor)
+        self.assertNotIn(b'href="/pro/settings"', self.client.get('/pro/rewards').data)
+        self.assertIn(self.SIRET.encode(), self.client.get('/pro/settings').data)
         self.assertIn(b'id="card-settings"', editor)
         self.assertIn(b'id="shop-qr"', editor)
         self.assertIn(b'Loyalty card saved.', editor)
@@ -318,6 +321,53 @@ class ProTests(unittest.TestCase):
         self.assertEqual(rejected.status_code, 400)
         self.assertIn(b'Each image must be 10 MB or smaller.', rejected.data)
         self.assertEqual(loyalty.program_artwork(self.database, code), saved)
+
+    @patch('app.request_pro_email_change')
+    @patch('app.request_email_link', return_value=httpx.Response(200))
+    @patch('app.auth_client')
+    def test_pro_changes_sign_in_email_only_after_final_confirmation_for_the_same_account(self, auth, login, change):
+        settings_url = '/pro/settings'
+        self.assertEqual(self.client.get(settings_url).location, '/pro/login')
+        user = self.stub_confirmed_link(auth)
+        loyalty.save_merchant_profile(self.database, user.id, self.EMAIL, self.ESTABLISHMENT)
+        loyalty.save_merchant_program(self.database, user.id, 'Maison Canelle', 10, 'Coffee')
+        before = loyalty.merchant_program(self.database, user.id)
+        self.client.get('/pro/login')
+        self.post('/pro/login', email=self.EMAIL)
+        self.assertEqual(self.client.get('/auth/confirm?code=login-code').location, '/pro')
+        self.client.get(settings_url)
+        self.assertEqual(self.post(settings_url, email=self.EMAIL).status_code, 400)
+        change.assert_not_called()
+
+        updated_email = 'bonjour@example.org'
+        self.assertEqual(self.post(settings_url, email=updated_email).location, settings_url)
+        self.assertEqual(change.call_args.args[:2], ('access', updated_email))
+        verifier = change.call_args.args[2]
+        self.assertEqual(loyalty.merchant_profile(self.database, user.id)['email'], self.EMAIL)
+        self.assertIn(b'Confirmation pending', self.client.get(settings_url).data)
+        partial = self.client.get('/auth/confirm', query_string={
+            'message': 'Confirmation link accepted. Please proceed to confirm link sent to the other email',
+        }, follow_redirects=True)
+        self.assertIn(b'One address confirmed', partial.data)
+        self.assertEqual(loyalty.merchant_profile(self.database, user.id)['email'], self.EMAIL)
+
+        tokens = SimpleNamespace(access_token='new-access', refresh_token='new-refresh')
+        confirmed = SimpleNamespace(email=updated_email, email_confirmed_at='2026-01-01', id='wrong-account')
+        auth.return_value.exchange_code_for_session.return_value = SimpleNamespace(user=confirmed, session=tokens)
+        self.assertEqual(self.client.get('/auth/confirm?code=wrong-owner').status_code, 400)
+        self.assertEqual(loyalty.merchant_profile(self.database, user.id)['email'], self.EMAIL)
+
+        confirmed.id = user.id
+        auth.return_value.get_user.return_value = SimpleNamespace(user=confirmed)
+        final = self.client.get('/auth/confirm?code=email-change', follow_redirects=True)
+        self.assertIn(b'Sign-in email updated.', final.data)
+        self.assertIn(updated_email.encode(), final.data)
+        auth.return_value.exchange_code_for_session.assert_called_with({
+            'auth_code': 'email-change', 'code_verifier': verifier,
+        })
+        self.assertEqual(loyalty.merchant_profile(self.database, user.id)['email'], updated_email)
+        self.assertEqual(loyalty.merchant_profile(self.database, user.id)['siret'], self.SIRET)
+        self.assertEqual(loyalty.merchant_program(self.database, user.id), before)
 
     @patch('app.authenticated_user')
     def test_native_wallet_test_pass_uses_the_merchants_saved_settings(self, authenticate):

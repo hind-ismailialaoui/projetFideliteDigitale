@@ -2,7 +2,7 @@ import sqlite3
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from datetime import date, datetime
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,6 +14,7 @@ from PIL import Image
 
 from app import app
 import loyalty
+import insights
 from wallet_pass import stamp_strip
 
 
@@ -197,11 +198,11 @@ class LoyaltyTests(unittest.TestCase):
             history = self.client.get(f'/pro/rewards?period={period}&date={recorded_date}')
             self.assertIn(b'<tr><td>A free baguette</td><td>1</td></tr>', history.data)
             self.assertNotIn(b'A free croissant', history.data)
-            self.assertIn(b'No rewards', self.client.get(
+            self.assertIn(b'No offers given', self.client.get(
                 f'/pro/rewards?period={period}&date={from_previous_year}',
             ).data)
         self.sign_in('other-merchant')
-        self.assertIn(b'No rewards', self.client.get(f'/pro/rewards?date={recorded_date}').data)
+        self.assertIn(b'No offers given', self.client.get(f'/pro/rewards?date={recorded_date}').data)
 
         self.sign_in('customer')
         archived = self.client.get(card['details_url']).json
@@ -292,6 +293,54 @@ class LoyaltyTests(unittest.TestCase):
         self.assertIn(dates[1].encode(), activity.data)
         self.sign_in('other-shop')
         self.assertIn(b'No dated stamps', self.client.get(f'/pro/rewards?date={recorded_date}').data)
+
+    def test_insights_count_returning_customers_by_shop_and_local_day_across_card_cycles(self):
+        loyalty.save_merchant_program(self.database, 'merchant', 'Bakery', 10, 'Bread')
+        loyalty.save_merchant_program(self.database, 'other-shop', 'Cafe', 10, 'Coffee')
+        shop = loyalty.QR_PREFIX + loyalty.merchant_program(self.database, 'merchant')['code']
+        other = loyalty.QR_PREFIX + loyalty.merchant_program(self.database, 'other-shop')['code']
+        old_card = loyalty.enroll(self.database, 'returning', shop)
+        with loyalty.database(self.database) as connection:
+            connection.execute("UPDATE loyalty_cards SET archived_at = ? WHERE id = ?",
+                               ('2026-12-01T10:00:00+00:00', old_card['id']))
+            connection.execute("""
+                INSERT INTO loyalty_rewards (card_id, code, card_name, reward, stamp_goal)
+                VALUES (?, 'bread-code', 'Bakery', 'Bread', 10)
+            """, (old_card['id'],))
+        new_card = loyalty.enroll(self.database, 'returning', shop)
+        same_day = loyalty.enroll(self.database, 'same-day', shop)
+        other_card = loyalty.enroll(self.database, 'same-day', other)
+        with loyalty.database(self.database) as connection:
+            for card, timestamp in (
+                (old_card, '2026-11-26T14:00:00+00:00'),
+                (new_card, '2026-12-02T09:00:00+00:00'),
+                (same_day, '2026-11-29T23:15:00+00:00'),
+                (same_day, '2026-11-30T12:00:00+00:00'),
+                (other_card, '2026-11-20T12:00:00+00:00'),
+                (new_card, None),
+            ):
+                connection.execute("INSERT INTO loyalty_stamps VALUES (?, ?, ?)",
+                                   (card['id'], uuid4().hex, timestamp))
+        report = insights.report(self.database, 'merchant', date(2026, 12, 4), 'week', date(2026, 12, 4))
+        self.assertEqual([metric['value'] for metric in report['metrics']], [2, 1, 3, 1])
+        self.assertEqual([metric['difference'] for metric in report['metrics']], [1, 1, 2, 1])
+        self.assertEqual([bar['count'] for bar in report['bars']], [2, 0, 1, 0, 0])
+        self.assertEqual(report['previous_last'], date(2026, 11, 27))
+        self.assertEqual(report['counts'], [('Bread', 1)])
+
+        selected = date(2026, 12, 4)
+        rolling_week = insights.report(self.database, 'merchant', selected, 'week', selected, days=7)
+        self.assertEqual([metric['difference'] for metric in rolling_week['metrics']], [1, 1, 2, 1])
+        self.assertEqual([bar['count'] for bar in rolling_week['bars']], [0, 0, 2, 0, 1, 0, 0])
+        for days, intervals in ((30, 5), (90, 7)):
+            with self.subTest(days=days):
+                rolling = insights.report(self.database, 'merchant', selected, 'week', selected, days=days)
+                self.assertEqual(rolling['last'], selected)
+                self.assertEqual((rolling['last'] - rolling['first']).days + 1, days)
+                self.assertEqual((rolling['previous_last'] - rolling['previous_first']).days + 1, days)
+                self.assertEqual((rolling['first'] - rolling['previous_last']).days, 1)
+                self.assertEqual(len(rolling['bars']), intervals)
+
     def test_demo_is_debug_only_and_keeps_real_enrollments_empty(self):
         self.assertEqual(self.scan(loyalty.DEMO_QR, '/preview/loyalty/scan').status_code, 404)
         self.assertEqual(self.client.get('/preview/loyalty/qr.png').status_code, 404)

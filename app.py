@@ -7,14 +7,12 @@ import hashlib
 import hmac
 import time
 import unicodedata
-from collections import Counter
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta
 from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 from uuid import UUID
-from zoneinfo import ZoneInfo
 
 import click
 import httpx
@@ -30,6 +28,7 @@ import auth_sessions
 import card_design
 import email_verification
 import business_registry
+import insights
 import loyalty
 import wallet_pass
 
@@ -37,7 +36,6 @@ load_dotenv()
 
 
 app = Flask(__name__)
-SHOP_TIMEZONE = ZoneInfo("Europe/Paris")
 JOIN_PATH = "/join/"
 app.config.update(
     SECRET_KEY=os.environ.get("FLASK_SECRET_KEY") or secrets.token_hex(32),
@@ -119,7 +117,8 @@ def protect_forms():
 
 @app.after_request
 def protect_auth_responses(response):
-    if request.endpoint in {"login", "register", "pro_login", "pro_register", "confirm_email", "join_program"}:
+    if request.endpoint in {"login", "register", "pro_login", "pro_register", "pro_settings",
+                            "confirm_email", "join_program"}:
         response.headers["Cache-Control"] = "private, no-store"
         response.headers["Referrer-Policy"] = "no-referrer"
     return response
@@ -308,6 +307,57 @@ def pro_dashboard():
     return redirect(url_for("pro_card"), code=303)
 
 
+@app.route("/pro/settings", methods=["GET", "POST"])
+def pro_settings():
+    user = authenticated_user(pro=True)
+    if not user:
+        return redirect(url_for("pro_login"))
+    path = app.config["LOYALTY_DB"]
+    profile = loyalty.merchant_profile(path, user.id)
+    if not profile or not profile["email"]:
+        return redirect(url_for("pro_register"))
+
+    email = verified_email(user)
+    if profile["email"] != email:
+        loyalty.update_merchant_email(path, user.id, profile["email"], email)
+    pending = session.get("email_auth") or {}
+    pending_email = None
+    if pending.get("email_change_owner") == user.id:
+        if pending["expires"] <= time.time():
+            session.pop("email_auth", None)
+        elif pending["email"] != email:
+            pending_email = pending["email"]
+    submitted_email, error, status = "", None, 200
+    if request.method == "POST":
+        submitted_email = request.form.get("email", "").strip()
+        try:
+            new_email = normalized_email(submitted_email)
+            if new_email == email:
+                raise ValueError("Enter a different email address.")
+            if login_rate_limited(new_email):
+                return render_template("pro_settings.html", profile=profile, email=email, pending_email=pending_email,
+                                       submitted_email=submitted_email[:254],
+                                       error="Too many attempts. Please try again in 10 minutes."), 429
+            verifier = secrets.token_urlsafe(48)
+            request_pro_email_change(g.access_token, new_email, verifier)
+            session["email_auth"] = {
+                "email": new_email, "verifier": verifier, "pro": True, "establishment": None,
+                "expires": int(time.time()) + 3600, "email_change_owner": user.id,
+            }
+            return redirect(url_for("pro_settings"), code=303)
+        except ValueError as exc:
+            error, status = str(exc), 400
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 429:
+                error, status = "Too many email requests. Please try again later.", 429
+            else:
+                error, status = "Unable to send confirmation. Try again or use a different address.", 502
+        except (RuntimeError, httpx.HTTPError):
+            error, status = "Unable to send confirmation. Please try again later.", 502
+    return render_template("pro_settings.html", profile=profile, email=email, pending_email=pending_email,
+                           submitted_email=submitted_email[:254], error=error), status
+
+
 @app.get("/pro/qr.png")
 def pro_qr():
     user = authenticated_user(pro=True)
@@ -348,7 +398,7 @@ def pro_rewards():
     path = app.config["LOYALTY_DB"]
     if loyalty.merchant_program(path, user.id) is None:
         return redirect(url_for("pro_dashboard"))
-    today = datetime.now(SHOP_TIMEZONE).date()
+    today = datetime.now(insights.SHOP_TIMEZONE).date()
     try:
         selected = date.fromisoformat(request.args.get("date", today.isoformat()))
         if not 2000 <= selected.year < 9999:
@@ -356,30 +406,14 @@ def pro_rewards():
     except ValueError:
         selected = today
     period = "month" if request.args.get("period") == "month" else "week"
-    if period == "month":
-        first = selected.replace(day=1)
-        end = (first.replace(day=28) + timedelta(days=4)).replace(day=1)
-    else:
-        first = selected - timedelta(days=selected.weekday())
-        end = first + timedelta(days=7)
-    start_utc, end_utc = (
-        datetime(day.year, day.month, day.day, tzinfo=SHOP_TIMEZONE).astimezone(timezone.utc)
-        .isoformat(timespec="seconds")
-        for day in (first, end)
-    )
-    records = loyalty.rewards_given(path, user.id, start_utc, end_utc)
-    stamps = loyalty.stamp_activity(path, user.id, start_utc, end_utc)
-    counts = Counter(record["reward"] or "Loyalty reward" for record in records)
-    for record in records:
-        local = datetime.fromisoformat(record["recorded_at"]).astimezone(SHOP_TIMEZONE)
-        record["display_time"] = local.strftime("%d %b %Y, %H:%M")
-    for stamp in stamps:
-        local = datetime.fromisoformat(stamp["stamped_at"]).astimezone(SHOP_TIMEZONE)
-        stamp["display_time"] = local.strftime("%d %b %Y, %H:%M")
+    days = None
+    if "days" in request.args or not {"period", "date"}.intersection(request.args):
+        requested_days = request.args.get("days", type=int)
+        days = requested_days if requested_days in insights.DAY_RANGES else 30
+        selected = min(selected, today)
     return render_template(
-        "pro_rewards.html", records=records, counts=counts.most_common(), stamps=stamps,
-        profile=loyalty.merchant_profile(path, user.id),
-        period=period, selected=selected, first=first, last=end - timedelta(days=1),
+        "pro_rewards.html", period=period, selected=selected, today=today, days=days, day_ranges=insights.DAY_RANGES,
+        **insights.report(path, user.id, selected, period, today, days=days),
     ), {"Cache-Control": "private, no-store"}
 
 
@@ -769,11 +803,25 @@ def preview_account():
     })
 
 
+def pkce_challenge(verifier):
+    digest = hashlib.sha256(verifier.encode("ascii")).digest()
+    return base64.urlsafe_b64encode(digest).decode("ascii").rstrip("=")
+
+
+def request_pro_email_change(access_token, email, verifier):
+    url, key = auth_settings()
+    response = auth_http().put(
+        f"{url}/auth/v1/user",
+        headers={"apikey": key, "Authorization": f"Bearer {access_token}"},
+        params={"redirect_to": app.config["AUTH_CALLBACK_URL"]},
+        json={"email": email, "code_challenge": pkce_challenge(verifier), "code_challenge_method": "s256"},
+    )
+    response.raise_for_status()
+
+
 def request_email_link(email, *, register, verifier):
     url, key = auth_settings()
     # The pinned Python SDK's sign_in_with_otp omits the email PKCE challenge.
-    digest = hashlib.sha256(verifier.encode("ascii")).digest()
-    challenge = base64.urlsafe_b64encode(digest).decode("ascii").rstrip("=")
     return httpx.post(
         f"{url}/auth/v1/otp",
         headers={"apikey": key},
@@ -781,7 +829,7 @@ def request_email_link(email, *, register, verifier):
         json={
             "email": email,
             "create_user": register,
-            "code_challenge": challenge,
+            "code_challenge": pkce_challenge(verifier),
             "code_challenge_method": "s256",
         },
         timeout=10,
@@ -871,7 +919,14 @@ def confirm_email():
     pending = session.get("email_auth")
     code = request.args.get("code")
     join_code = pending.get("join_code") if pending else None
+    change_owner = pending.get("email_change_owner") if pending else None
     back = "join_program" if join_code else "pro_login" if pending and pending["pro"] else "login"
+    if change_owner:
+        back = "pro_settings"
+        if (pending["expires"] > time.time() and not code and request.args.get("message") ==
+                "Confirmation link accepted. Please proceed to confirm link sent to the other email"):
+            flash("One address confirmed. Open the link in your other inbox to finish.")
+            return redirect(url_for(back))
     if pending and code and pending["expires"] > time.time():
         try:
             result = auth_client().exchange_code_for_session({
@@ -879,7 +934,8 @@ def confirm_email():
             })
         except (AuthError, httpx.HTTPError, RuntimeError):
             result = None
-        if result and result.session and verified_email(result.user) == pending["email"]:
+        if (result and result.session and verified_email(result.user) == pending["email"]
+                and (not change_owner or result.user.id == change_owner)):
             previous = browser_session_id()
             session_id = create_auth_session(
                 result.session.access_token, result.session.refresh_token, pro=pending["pro"],
@@ -888,6 +944,9 @@ def confirm_email():
             session.clear()
             session.permanent = True
             session["auth_session_id"] = session_id
+            if change_owner:
+                flash("Sign-in email updated.", "success")
+                return redirect(url_for("pro_settings"))
             if join_code:
                 session["join_code"] = join_code
             if establishment := pending["establishment"]:

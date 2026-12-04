@@ -222,6 +222,14 @@ def save_merchant_profile(path, owner_user_id, email, establishment):
         """, (owner_user_id, establishment["siret"], email, json.dumps(establishment, ensure_ascii=False)))
 
 
+def update_merchant_email(path, owner_user_id, previous_email, confirmed_email):
+    with database(path) as connection:
+        connection.execute("""
+            UPDATE merchant_establishments SET contact_email = ?
+            WHERE owner_user_id = ? AND contact_email = ?
+        """, (confirmed_email, owner_user_id, previous_email))
+
+
 def save_merchant_program(path, owner_user_id, name, stamp_goal, reward, *, design=None, images=None):
     with database(path) as connection:
         connection.execute("BEGIN IMMEDIATE")
@@ -417,11 +425,22 @@ def rewards_given(path, merchant_id, start, end):
 def stamp_activity(path, merchant_id, start, end):
     with database(path) as connection:
         return [dict(row) for row in connection.execute("""
-            SELECT stamp.stamped_at, count(*) OVER () AS total
-            FROM merchant_programs AS merchant
-            JOIN loyalty_cards AS card ON card.program_slug = merchant.program_slug
-            JOIN loyalty_stamps AS stamp ON stamp.card_id = card.id
-            WHERE merchant.owner_user_id = ? AND stamp.stamped_at >= ? AND stamp.stamped_at < ?
-            ORDER BY stamp.stamped_at DESC, stamp.card_id, stamp.scan_id
-            LIMIT 50
+            WITH program_cards AS (
+                SELECT card.id, card.user_id
+                FROM merchant_programs AS merchant
+                JOIN loyalty_cards AS card ON card.program_slug = merchant.program_slug
+                WHERE merchant.owner_user_id = ?
+            ), activity AS (
+                SELECT card.user_id, stamp.stamped_at
+                FROM program_cards AS card JOIN loyalty_stamps AS stamp ON stamp.card_id = card.id
+                WHERE stamp.stamped_at >= ? AND stamp.stamped_at < ?
+            ), first_activity AS (
+                SELECT card.user_id, min(stamp.stamped_at) AS first_stamp
+                FROM program_cards AS card JOIN loyalty_stamps AS stamp ON stamp.card_id = card.id
+                WHERE card.user_id IN (SELECT user_id FROM activity)
+                GROUP BY card.user_id
+            )
+            SELECT activity.user_id, activity.stamped_at, first_activity.first_stamp
+            FROM activity JOIN first_activity USING (user_id)
+            ORDER BY activity.stamped_at DESC, activity.user_id
         """, (merchant_id, start, end))]

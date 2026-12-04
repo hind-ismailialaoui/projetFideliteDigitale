@@ -12,7 +12,7 @@ from uuid import UUID
 import httpx
 from supabase_auth.errors import AuthApiError
 
-from app import app, auth_session_path, request_email_link
+from app import app, auth_session_path, request_email_link, request_pro_email_change
 import auth_sessions
 import loyalty
 
@@ -82,6 +82,20 @@ class AuthTests(unittest.TestCase):
             params={'redirect_to': self.CALLBACK},
             json={'email': self.EMAIL, 'create_user': True,
                   'code_challenge': challenge, 'code_challenge_method': 's256'}, timeout=10,
+        )
+
+    def test_pro_email_change_uses_authenticated_pkce_request_and_return_url(self):
+        response = self.provider_response(200)
+        with patch('app.auth_settings', return_value=('https://project.supabase.co', 'test-key')):
+            with patch('app.auth_http') as client:
+                client.return_value.put.return_value = response
+                request_pro_email_change('access', self.EMAIL, 'verifier')
+        challenge = base64.urlsafe_b64encode(hashlib.sha256(b'verifier').digest()).decode().rstrip('=')
+        client.return_value.put.assert_called_once_with(
+            'https://project.supabase.co/auth/v1/user',
+            headers={'apikey': 'test-key', 'Authorization': 'Bearer access'},
+            params={'redirect_to': self.CALLBACK},
+            json={'email': self.EMAIL, 'code_challenge': challenge, 'code_challenge_method': 's256'},
         )
 
     def test_registration_collects_customer_profile_once_before_showing_cards(self):

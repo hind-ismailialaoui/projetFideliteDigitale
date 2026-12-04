@@ -12,6 +12,7 @@
   {% endif %}
 </head>
 <body class="sogra-site sogra-pro">
+  {% set show_pro_logout = not preview and (not ready or not program) %}
   {% include '_pro_header.html' %}
 
   {% if ready or (preview and program) %}

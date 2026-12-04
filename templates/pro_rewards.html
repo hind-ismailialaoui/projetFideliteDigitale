@@ -7,47 +7,105 @@
   {% include '_favicon.html' %}
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='site.css') }}">
+  <script type="module" src="{{ url_for('static', filename='pro-insights.js') }}"></script>
 </head>
-<body class="sogra-site sogra-pro">
+<body class="sogra-site sogra-pro pro-insights-page">
   {% include '_pro_header.html' %}
-  <main class="site-container pro-card-editor">
+  <main class="site-container pro-card-editor pro-insights">
     <a class="pro-back" href="{{ url_for('pro_dashboard') }}">← Pro home</a>
-    <header class="pro-editor-heading">
-      <div>
-        <h1>Insights</h1>
-        <p>{{ first.strftime('%d %b %Y') }} – {{ last.strftime('%d %b %Y') }}</p>
-      </div>
-    </header>
-    <form class="pro-reward-filter" method="get" action="{{ url_for('pro_rewards') }}">
-      <label>Period
-        <select name="period">
-          <option value="week" {% if period == 'week' %}selected{% endif %}>Week</option>
-          <option value="month" {% if period == 'month' %}selected{% endif %}>Month</option>
-        </select>
-      </label>
-      <label>Date in that period
-        <input type="date" name="date" value="{{ selected.isoformat() }}">
-      </label>
-      <button class="site-button" type="submit">Show activity</button>
-    </form>
+    <header class="pro-editor-heading"><h1>Insights</h1></header>
 
-    {% if records %}
-    <div class="pro-reward-sections">
-      <section class="pro-panel">
-        <h2>Totals by reward</h2>
-        <table class="pro-reward-table">
-          <thead><tr><th scope="col">Reward</th><th scope="col">Given</th></tr></thead>
-          <tbody>
-            {% for reward, count in counts %}
-            <tr><td>{{ reward }}</td><td>{{ count }}</td></tr>
+    <section class="pro-insights-overview" aria-labelledby="insights-overview-title">
+      <div class="pro-insights-side">
+        <div>
+          <h2 id="insights-overview-title">Overview</h2>
+          <p>{{ first.strftime('%d %b' if first.year == last.year else '%d %b %Y') }} – {{ last.strftime('%d %b %Y') }}</p>
+        </div>
+        <details class="pro-insights-period">
+          <summary>
+            <span class="pro-period-calendar" aria-hidden="true"></span>
+            {% if days %}
+              {{ 'Last %d days' | format(days) if selected == today else '%d-day period' | format(days) }}
+            {% else %}
+              {{ 'Monthly view' if period == 'month' else 'Weekly view' }}
+            {% endif %}
+          </summary>
+          <nav class="pro-insights-period-menu" aria-label="Reporting period">
+            {% for span in day_ranges %}
+            <a href="{{ url_for('pro_rewards', days=span) }}"{% if days == span and selected == today %} aria-current="page"{% endif %}>
+              <span class="pro-period-calendar" aria-hidden="true"></span>
+              Last {{ span }} days
+            </a>
             {% endfor %}
-          </tbody>
-        </table>
-      </section>
-      <section class="pro-panel">
-        <h2>Redemptions</h2>
+          </nav>
+        </details>
+      </div>
+      <dl class="pro-insights-metrics">
+        {% for metric in metrics %}
+        <div class="pro-insights-metric">
+          <dt>{% if loop.last %}<a href="#offers">{{ metric.label }}</a>{% else %}{{ metric.label }}{% endif %}</dt>
+          <dd class="pro-insights-value">{{ metric.value }}</dd>
+          {% if has_comparison %}
+          <dd class="pro-insights-delta{% if metric.difference > 0 %} pro-insights-up{% elif metric.difference < 0 %} pro-insights-down{% endif %}">
+            {{ '%+d' | format(metric.difference) if metric.difference else 'No change' }}
+          </dd>
+          {% endif %}
+        </div>
+        {% endfor %}
+      </dl>
+      <p class="pro-insights-comparison">
+        {% if has_comparison %}
+        Compared with {{ previous_first.strftime('%d %b') }} – {{ previous_last.strftime('%d %b %Y') }}.
+        {% else %}
+        No recorded activity in the previous period.
+        {% endif %}
+      </p>
+    </section>
+
+    <section class="pro-panel pro-insights-activity" aria-labelledby="insights-activity-title">
+      <div class="pro-insights-head">
+        <div>
+          <h2 id="insights-activity-title">Stamp activity</h2>
+          <p>{{ activity_label }} · Paris time</p>
+        </div>
+        {% if stamp_total %}<p class="pro-chart-selection" data-chart-selection aria-live="polite"></p>{% endif %}
+      </div>
+      {% if stamp_total %}
+      <div class="pro-insights-chart" role="group" aria-label="Stamps per interval">
+        {% for bar in bars %}
+        <button class="pro-chart-bar" type="button" aria-pressed="false"
+                aria-label="{{ bar.date }}, {{ bar.count }} {{ 'stamp' if bar.count == 1 else 'stamps' }}"
+                data-chart-label="{{ bar.date }} · {{ bar.count }} {{ 'stamp' if bar.count == 1 else 'stamps' }}">
+          <span class="pro-chart-track" aria-hidden="true">
+            <span class="pro-chart-column" style="--bar-height: {{ 100 * bar.count / chart_max }}%">
+              <span>{{ bar.count }}</span>
+            </span>
+          </span>
+          <span aria-hidden="true">{{ bar.label }}</span>
+        </button>
+        {% endfor %}
+      </div>
+      {% else %}
+      <p class="pro-insights-empty">No dated stamps in this period.</p>
+      {% endif %}
+      <p class="pro-insights-note">A returning customer has collected stamps on at least two different days.</p>
+    </section>
+
+    <section class="pro-panel pro-insights-offers" id="offers" aria-labelledby="insights-offers-title">
+      <h2 id="insights-offers-title">Offers given</h2>
+      {% if records %}
+      <table class="pro-reward-table">
+        <thead><tr><th scope="col">Offer</th><th scope="col">Given</th></tr></thead>
+        <tbody>
+          {% for reward, count in counts %}
+          <tr><td>{{ reward }}</td><td>{{ count }}</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      <details class="pro-insights-history">
+        <summary>View redemption history</summary>
         <table class="pro-reward-table">
-          <thead><tr><th scope="col">Reward</th><th scope="col">Recorded at (Paris time)</th></tr></thead>
+          <thead><tr><th scope="col">Offer</th><th scope="col">Recorded at (Paris time)</th></tr></thead>
           <tbody>
             {% for record in records %}
             <tr><td>{{ record.reward or 'Loyalty reward' }}</td>
@@ -55,15 +113,16 @@
             {% endfor %}
           </tbody>
         </table>
-      </section>
-    </div>
-    {% else %}
-    <p class="pro-panel">No rewards were recorded in this period.</p>
-    {% endif %}
-    <section class="pro-panel pro-stamp-history">
-      <h2>Stamps recorded</h2>
-      {% if stamps %}
-      <p>{{ stamps[0].total }} {{ 'stamp' if stamps[0].total == 1 else 'stamps' }} in this period{% if stamps[0].total > stamps|length %}. Showing the latest {{ stamps|length }}{% endif %}.</p>
+      </details>
+      {% else %}
+      <p class="pro-insights-empty">No offers given in this period.</p>
+      {% endif %}
+    </section>
+
+    {% if stamps %}
+    <details class="pro-panel pro-insights-history pro-stamp-history">
+      <summary>Stamp history</summary>
+      <p>{{ stamp_total }} {{ 'stamp' if stamp_total == 1 else 'stamps' }} in this period{% if stamp_total > stamps|length %}. Showing the latest {{ stamps|length }}{% endif %}.</p>
       <table class="pro-reward-table">
         <thead><tr><th scope="col">Recorded at (Paris time)</th></tr></thead>
         <tbody>
@@ -72,10 +131,8 @@
           {% endfor %}
         </tbody>
       </table>
-      {% else %}
-      <p>No dated stamps in this period.</p>
-      {% endif %}
-    </section>
+    </details>
+    {% endif %}
   </main>
 </body>
 </html>

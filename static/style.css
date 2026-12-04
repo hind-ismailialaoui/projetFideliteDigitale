@@ -26,6 +26,11 @@
   --border: #d9d9d9; /* Contour des formulaires. */
   --input-border: #cfcfcf; /* Contour des champs de saisie. */
   --black: #000000; /* Fond des boutons. */
+  --radius-small: 0.125rem;
+  --radius-control: 0.25rem;
+  --radius-panel: 0.3125rem;
+  --page-gutter: clamp(1rem, 3.5vw, 2rem);
+  --customer-content-width: 31rem;
 }
 
 /* Retire les marges par défaut du navigateur. */
@@ -86,7 +91,7 @@ a {
 /* Cadre du formulaire. */
 .auth-card {
   border: 1px solid var(--border); /* Épaisseur, style et couleur du contour. */
-  border-radius: 8px; /* Arrondi des coins ; 0 donne des coins carrés. */
+  border-radius: var(--radius-small); /* Arrondi des coins ; 0 donne des coins carrés. */
   padding: 14px; /* Espace intérieur entre le contour et les champs. */
   text-align: left; /* Aligne les labels et les champs à gauche. */
   background: #fff; /* Fond du formulaire. */
@@ -113,7 +118,7 @@ a {
   height: 32px; /* HAUTEUR des champs. */
   padding: 0 10px; /* Espace entre le texte et les bords gauche/droit du champ. */
   border: 1px solid var(--input-border); /* Contour du champ. */
-  border-radius: 7px; /* Arrondi des coins du champ. */
+  border-radius: var(--radius-small); /* Arrondi des coins du champ. */
   background: #fff; /* Fond du champ. */
   color: var(--text); /* Couleur du texte saisi. */
   font: inherit; /* Reprend la police du parent avant de régler sa taille ci-dessous. */
@@ -173,7 +178,7 @@ a {
   width: 100%; /* Largeur du bouton par rapport au formulaire. */
   height: 39px; /* HAUTEUR du bouton. */
   border: 0; /* Supprime le contour natif du bouton. */
-  border-radius: 10px; /* Coins carrés ; augmenter pour les arrondir. */
+  border-radius: var(--radius-control); /* Coins carrés ; augmenter pour les arrondir. */
   background: var(--black); /* Couleur de fond du bouton. */
   color: #ffffff; /* Couleur du texte du bouton. */
   font: inherit; /* Reprend la police du parent. */
@@ -255,7 +260,8 @@ a {
   align-items: center; /* Centre les éléments verticalement. */
   justify-content: space-between; /* Place les éléments aux deux extrémités. */
   min-height: 72px; /* Hauteur minimale du header. */
-  padding: 12px 24px; /* Espaces intérieur vertical et horizontal. */
+  padding-block: 0.75rem;
+  padding-inline: max(var(--page-gutter), (100% - var(--customer-content-width)) / 2);
   border-bottom: 1px solid var(--border); /* Ligne séparatrice sous le header. */
 }
 
@@ -271,7 +277,7 @@ a {
   height: 40px; /* Hauteur fixe de la zone cliquable. */
   padding: 0; /* Aucun espace supplémentaire autour de l'icône. */
   border: 0; /* Aucun contour au repos. */
-  border-radius: 6px; /* Arrondi du fond au survol. */
+  border-radius: var(--radius-small); /* Arrondi du fond au survol. */
   background: transparent; /* Fond invisible au repos. */
   color: var(--text); /* Couleur de l'icône de fermeture. */
   font-size: 24px; /* Taille du symbole de fermeture. */
@@ -289,7 +295,9 @@ a {
 
 /* Texte de bienvenue immédiatement sous le header. */
 .welcome-page {
-  padding: 20px 24px; /* Distance sous le header et alignement horizontal avec le logo. */
+  width: min(100% - 2 * var(--page-gutter), var(--customer-content-width));
+  margin-inline: auto;
+  padding-block: clamp(1.25rem, 4vw, 2.5rem) 2.5rem;
   text-align: left; /* Aligne le message à gauche. */
 }
 
@@ -305,7 +313,6 @@ a {
 }
 
 .loyalty-cards {
-  max-width: 520px;
   margin-top: 32px;
 }
 
@@ -343,7 +350,7 @@ a {
   gap: 16px;
   padding: 32px 16px;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--radius-control);
   background: #f7f7f7;
   text-align: center;
 }
@@ -359,7 +366,7 @@ a {
   width: 40px;
   height: 28px;
   border: 2px solid currentColor;
-  border-radius: 5px;
+  border-radius: var(--radius-small);
   background: linear-gradient(currentColor, currentColor) 0 6px / 100% 4px no-repeat;
 }
 
@@ -378,7 +385,7 @@ a {
   width: 100%;
   padding: 14px 16px;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--radius-control);
   background: white;
   color: var(--text);
   font: inherit;
@@ -422,7 +429,7 @@ a {
   max-height: calc(100% - 32px);
   padding: 18px;
   border: 1px solid var(--border);
-  border-radius: 16px;
+  border-radius: var(--radius-panel);
   color: var(--text);
   box-shadow: 0 16px 52px rgb(0 0 0 / 18%);
 }
@@ -451,7 +458,7 @@ a {
   place-items: center;
   overflow: hidden;
   aspect-ratio: 4 / 3;
-  border-radius: 12px;
+  border-radius: var(--radius-control);
   background: #14161a;
 }
 
@@ -468,7 +475,7 @@ a {
   width: 47%;
   aspect-ratio: 1;
   border: 2px solid white;
-  border-radius: 12px;
+  border-radius: var(--radius-control);
   box-shadow: 0 0 0 160px rgb(0 0 0 / 18%);
 }
 
@@ -492,7 +499,7 @@ a {
   min-height: 44px;
   padding: 0 12px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-small);
   background: white;
   color: var(--text);
   font: inherit;
@@ -509,7 +516,7 @@ a {
 
 .wallet-card {
   overflow: hidden;
-  border-radius: 1.1rem;
+  border-radius: var(--radius-panel);
   background: var(--card-background, #191919);
   color: var(--card-foreground, #fff);
 }
@@ -586,7 +593,7 @@ a {
   place-items: center;
   border: 1px dashed color-mix(in srgb, currentColor 60%, transparent);
   background: color-mix(in srgb, var(--card-background, #191919) 72%, transparent);
-  border-radius: 0.55rem;
+  border-radius: var(--radius-control);
 }
 
 .wallet-card-stamps .stamped {
@@ -617,7 +624,7 @@ a {
   margin: 0.8rem 0 0;
   padding: 0.45rem 0 0.75rem;
   border: 1px solid #e5e5e5;
-  border-radius: 0.85rem;
+  border-radius: var(--radius-panel);
   color: #595959;
   font-size: 0.85rem;
   text-align: center;
@@ -661,7 +668,7 @@ a {
   min-height: 44px;
   padding: 8px 18px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--radius-small);
   background: var(--black);
   color: white;
   font: inherit;
@@ -679,7 +686,7 @@ a {
   width: min(320px, calc(100% - 32px)); /* Largeur maximale avec marge sur mobile. */
   padding: 20px; /* Espace intérieur de la fenêtre. */
   border: 1px solid var(--border); /* Contour de la fenêtre. */
-  border-radius: 8px; /* Arrondi des coins. */
+  border-radius: var(--radius-small); /* Arrondi des coins. */
 }
 
 .settings-dialog::backdrop {
@@ -707,7 +714,7 @@ a {
   width: 100%; /* Largeur du bouton Logout. */
   height: 36px; /* Hauteur du bouton Logout. */
   border: 1px solid var(--border); /* Contour du bouton. */
-  border-radius: 6px; /* Arrondi du bouton. */
+  border-radius: var(--radius-small); /* Arrondi du bouton. */
   background: #fff; /* Fond du bouton. */
   color: var(--text); /* Couleur du texte. */
   font: inherit; /* Police commune au site. */
@@ -767,7 +774,7 @@ a {
   margin: 0.4rem 0 0;
   padding: 0.25rem;
   border: 1px solid var(--border);
-  border-radius: 0.55rem;
+  border-radius: var(--radius-control);
   list-style: none;
 }
 
@@ -777,7 +784,7 @@ a {
   height: auto;
   padding: 0.55rem;
   border: 0;
-  border-radius: 0.35rem;
+  border-radius: var(--radius-small);
   background: white;
   color: var(--text);
   font: inherit;
@@ -816,7 +823,7 @@ a {
   height: 40px; /* Hauteur du bouton. */
   margin-top: 24px; /* Espace au-dessus de Save, placé en bas. */
   border: 0; /* Retire la bordure native. */
-  border-radius: 6px; /* Arrondi du bouton. */
+  border-radius: var(--radius-small); /* Arrondi du bouton. */
   background: var(--black); /* Couleur du bouton. */
   color: #fff; /* Couleur du texte. */
   font: inherit; /* Police du site. */
@@ -850,7 +857,6 @@ a {
 
   .auth-card {
     padding: 14px; /* Espace intérieur du formulaire sur mobile. */
-    border-radius: 8px; /* Arrondi du formulaire sur mobile. */
   }
 
   .field input {
@@ -867,14 +873,6 @@ a {
 
   .welcome-page h1 {
     font-size: 22px; /* Taille du titre Welcome sur mobile. */
-  }
-
-  .home-header {
-    padding: 12px 18px; /* Marges latérales du header sur mobile. */
-  }
-
-  .welcome-page {
-    padding: 18px; /* Alignement du message avec le logo sur mobile. */
   }
 }
 
