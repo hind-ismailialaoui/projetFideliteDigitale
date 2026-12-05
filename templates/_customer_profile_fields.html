@@ -1,0 +1,13 @@
+<div class="field">
+  <label for="display-name">Preferred name{{ '' if setup else ' (optional)' }}</label>
+  <input id="display-name" name="display_name" type="text" autocomplete="nickname" maxlength="40"
+         value="{{ profile.display_name }}" {% if setup %}required{% endif %}>
+</div>
+<div class="field">
+  <label for="city">City of residence{{ '' if setup else ' (optional)' }}</label>
+  <input id="city" name="city" type="text" placeholder="City or postal code" autocomplete="off"
+         maxlength="150" aria-describedby="city-status" value="{{ profile.city }}" {% if setup %}required{% endif %}>
+  <input id="city-code" name="city_code" type="hidden" value="{{ profile.city_code }}">
+  <ul id="city-options" class="city-options" aria-label="Matching cities" hidden></ul>
+  <p id="city-status" class="field-help" role="status" aria-live="polite"></p>
+</div>

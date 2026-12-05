@@ -5,14 +5,12 @@
       <span class="pro-badge">Pro</span>
     </a>
     {% if show_pro_settings %}
-    <a class="icon-button pro-settings-toggle" href="{{ url_for('pro_settings') }}" aria-label="Settings">
-      <img src="{{ url_for('static', filename='icons/settings.svg') }}" width="22" height="22" alt="">
-      <span>Settings</span>
-    </a>
+    {% set settings_href = url_for('preview_account', pro=1) if preview else url_for('pro_settings') %}
+    {% include '_settings_link.html' %}
     {% elif show_pro_logout %}
     <form method="post" action="{{ url_for('pro_logout') }}">
       <input type="hidden" name="csrf_token" value="{{ session.csrf_token }}">
-      <button class="icon-button pro-settings-toggle" type="submit">Log out</button>
+      <button class="settings-nav" type="submit">Log out</button>
     </form>
     {% endif %}
   </div>

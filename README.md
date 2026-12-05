@@ -49,7 +49,7 @@ to customers outside the team, configure an SMTP provider in Supabase.
 
 ## Authentication
 
-- The public site links to **Login**, **Register** and **Pro**.
+- The public site links to **Log in**, **Register** and **SOGRA Pro**.
 - Customers can sign up and log in with Google or use their email address and
   password. **Register** asks them to confirm the password and email address.
   **Forgot password?** sends a password reset link.
@@ -66,12 +66,20 @@ to customers outside the team, configure an SMTP provider in Supabase.
   returns a retryable error and preserves the session.
 - On the first visit to Home, customers choose a preferred name and their
   city of residence. City options come from the official French communes API.
-  The profile stays editable from Account, alongside the verified sign-in email.
+  The profile stays editable from Settings, alongside the verified sign-in email.
 - Email requests are rate-limited per address and source IP. The app stores the
   hashed rate-limit buckets in `instance/email_verification.sqlite3`, configurable
   with `EMAIL_VERIFICATION_DB`. Use persistent private storage for that file.
 - The previous SMS test accounts require a separate email signup. The old
   recovery scripts and their database records are retained for maintenance.
+
+The **Settings** page is available from both dashboards. **Link Google account**
+uses Supabase's automatic linking with the account's verified sign-in email.
+Run `sql/settings_password_status.sql` once in the project's SQL Editor to enable
+the password form. That function only returns a boolean for the authenticated
+caller. Enable **Require current password when changing password** in the
+Supabase Auth settings so Supabase also enforces the requirement when users
+submit changes concurrently.
 
 ## Loyalty cards
 

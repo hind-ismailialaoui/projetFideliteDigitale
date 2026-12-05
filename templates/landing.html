@@ -11,29 +11,28 @@
 </head>
 <body class="sogra-site sogra-landing">
   <header class="site-header">
-    <div class="site-container site-header-inner">
+    <nav class="site-container site-header-inner" aria-label="Main navigation">
+      <a class="site-button site-nav-pro" href="{{ url_for('pro_dashboard') }}">SOGRA Pro</a>
       <a class="site-brand" href="{{ url_for('landing') }}" aria-label="SOGRA home">
         <img src="{{ url_for('static', filename='brand/sogra-nom.png') }}" alt="" width="432" height="120">
       </a>
-      <nav class="site-nav" aria-label="Main navigation">
-        <a href="{{ url_for('pro_dashboard') }}">For businesses</a>
-        <a href="{{ url_for('login') }}">Log in</a>
-        <a class="site-button site-button-small" href="{{ url_for('register') }}">Register</a>
-      </nav>
-    </div>
+      <div class="site-nav">
+        <a class="site-button site-nav-login" href="{{ url_for('login') }}">Log in</a>
+        <a class="site-button site-nav-register" href="{{ url_for('register') }}">Register</a>
+      </div>
+    </nav>
   </header>
 
-  <main class="site-container landing-content">
-    <section class="site-hero" aria-labelledby="site-title">
+  <main class="landing-content">
+    <section class="site-container site-hero" aria-labelledby="site-title">
       <h1 id="site-title">Digital loyalty cards for local shops.</h1>
       <p>Give customers a stamp card they can keep on their phone. Create a card for your shop and share it with a QR code.</p>
       <div class="site-hero-actions">
-        <a class="site-button" href="{{ url_for('pro_dashboard') }}">Open SOGRA Pro</a>
-        <a class="site-text-link" href="{{ url_for('home') }}">View my cards</a>
+        <a class="site-button" href="{{ url_for('pro_register') }}">SOGRA Pro</a>
       </div>
     </section>
 
-    <section class="site-steps" aria-labelledby="site-steps-title">
+    <section class="site-container site-steps" aria-labelledby="site-steps-title">
       <div>
         <h2 id="site-steps-title">How it works</h2>
         <ol>

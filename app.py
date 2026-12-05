@@ -5,6 +5,7 @@ import secrets
 import sqlite3
 import hashlib
 import hmac
+import json
 import time
 import unicodedata
 from datetime import date, datetime, timedelta
@@ -117,7 +118,7 @@ def protect_forms():
 
 @app.after_request
 def protect_auth_responses(response):
-    if request.endpoint in {"login", "register", "pro_login", "pro_register", "pro_settings",
+    if request.endpoint in {"login", "register", "pro_login", "pro_register", "pro_settings", "account", "customer_settings",
                             "confirm_email", "join_program", "forgot_password", "reset_password"}:
         response.headers["Cache-Control"] = "private, no-store"
         response.headers["Referrer-Policy"] = "no-referrer"
@@ -331,16 +332,16 @@ def pro_settings():
         elif pending["email"] != email:
             pending_email = pending["email"]
     submitted_email, error, status = "", None, 200
-    if request.method == "POST":
+    if request.method == "POST" and request.form.get("action") not in {"google", "password"}:
         submitted_email = request.form.get("email", "").strip()
         try:
             new_email = normalized_email(submitted_email)
             if new_email == email:
                 raise ValueError("Enter a different email address.")
             if login_rate_limited(new_email):
-                return render_template("pro_settings.html", profile=profile, email=email, pending_email=pending_email,
+                return render_settings(user, pro=True, profile=profile, email=email, pending_email=pending_email,
                                        submitted_email=submitted_email[:254],
-                                       error="Too many attempts. Please try again in 10 minutes."), 429
+                                       error="Too many attempts. Please try again in 10 minutes.", status=429)
             verifier = secrets.token_urlsafe(48)
             request_pro_email_change(g.access_token, new_email, verifier)
             session["email_auth"] = {
@@ -357,8 +358,8 @@ def pro_settings():
                 error, status = "Unable to send confirmation. Try again or use a different address.", 502
         except (RuntimeError, httpx.HTTPError):
             error, status = "Unable to send confirmation. Please try again later.", 502
-    return render_template("pro_settings.html", profile=profile, email=email, pending_email=pending_email,
-                           submitted_email=submitted_email[:254], error=error), status
+    return render_settings(user, pro=True, profile=profile, email=email, pending_email=pending_email,
+                           submitted_email=submitted_email[:254], error=error, status=status)
 
 
 @app.get("/pro/qr.png")
@@ -617,6 +618,17 @@ def session_key(pro):
     return "pro_auth_session_id" if pro else "customer_auth_session_id"
 
 
+def token_sign_in_method(token):
+    # This is display information from an access token already checked by Supabase.
+    try:
+        payload = token.split(".")[1]
+        methods = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4))).get("amr") or []
+        method = methods[0]["method"] if methods else None
+    except (ValueError, KeyError, IndexError, TypeError):
+        return None
+    return {"oauth": "google", "password": "password", "otp": "email", "magiclink": "email"}.get(method)
+
+
 def legacy_browser_session_id():
     session_id = session.get("auth_session_id")
     if session_id:
@@ -704,6 +716,7 @@ def authenticated_user(*, pro=False):
                 session.pop("auth_session_id", None)
                 session[key] = session_id
             g.access_token = record["access_token"]
+            g.sign_in_method = session.get(f"{key}_method") or token_sign_in_method(g.access_token)
             return user
         if record:
             auth_sessions.revoke(path, session_id)
@@ -779,6 +792,7 @@ def qr_response(payload, filename):
 
 
 @app.route("/account", methods=["GET", "POST"])
+@app.route("/settings", methods=["GET", "POST"], endpoint="customer_settings")
 def account():
     user = authenticated_user()
     if not user:
@@ -792,7 +806,7 @@ def account():
         "email": verified_email(user),
     }
     error, status = None, 200
-    if request.method == "POST":
+    if request.method == "POST" and (setup or request.form.get("action") not in {"google", "password"}):
         for field in ("display_name", "city", "city_code"):
             profile[field] = request.form.get(field, "").strip()
         try:
@@ -814,6 +828,9 @@ def account():
                 "customer_profile_completed": True,
             }
             update_customer_metadata(g.access_token, changes)
+            if not setup and request.endpoint == "customer_settings":
+                flash("Profile saved.", "success")
+                return redirect(url_for("customer_settings"), code=303)
             return redirect(url_for("home"), code=303)
         except ValueError as exc:
             error, status = str(exc), 400
@@ -821,16 +838,23 @@ def account():
             error, status = str(exc), 503
         except Exception:
             error, status = "Unable to save your account. Please try again.", 502
-    return render_template("account.html", profile=profile, setup=setup, error=error), status
+    if setup:
+        return render_template("account.html", profile=profile, setup=True, error=error), status
+    return render_settings(user, profile=profile, email=profile["email"], error=error, status=status)
 
 
 @app.get("/preview/account")
 def preview_account():
     if not app.debug:
         abort(404)
-    return render_template("account.html", preview=True, profile={
-        "display_name": "Alex", "city": "Paris", "city_code": "75056", "email": "alex@example.com",
-    })
+    pro = request.args.get("pro") == "1"
+    email = "hello@maisoncanelle.example" if pro else "alex@example.com"
+    profile = ({"siret": "12345678901234", "establishment": {
+        "trade_name": "Maison Canelle", "address": "10 rue des Tilleuls, Paris",
+    }} if pro else {"display_name": "Alex", "city": "Paris", "city_code": "75056", "email": email})
+    return render_template("settings.html", preview=True, pro=pro, profile=profile, email=email,
+                           google_linked=not pro, sign_in_method="password" if pro else "google",
+                           has_password=pro)
 
 
 def pkce_challenge(verifier):
@@ -879,30 +903,145 @@ def request_password_email(email, verifier, *, password=None):
     response.raise_for_status()
 
 
-def google_authorize_url(verifier):
+def google_authorize_url(verifier, *, login_hint=None):
     url, key = auth_settings()
     settings = auth_http().get(f"{url}/auth/v1/settings", headers={"apikey": key})
     settings.raise_for_status()
     if not settings.json().get("external", {}).get("google"):
         raise RuntimeError("Google sign-in is currently unavailable. Try again later.")
-    query = urlencode({
+    query = {
         "provider": "google", "redirect_to": app.config["AUTH_CALLBACK_URL"],
         "code_challenge": pkce_challenge(verifier), "code_challenge_method": "s256",
         "prompt": "select_account",
-    })
-    return f"{url}/auth/v1/authorize?{query}"
+    }
+    if login_hint:
+        query["login_hint"] = login_hint
+    return f"{url}/auth/v1/authorize?{urlencode(query)}"
+
+
+class PasswordFieldError(ValueError):
+    def __init__(self, field, message):
+        super().__init__(message)
+        self.field = field
 
 
 def new_password():
     password = request.form.get("password", "")
     if len(password) < 8 or len(password.encode("utf-8")) > 72:
-        raise ValueError("Use a password of at least 8 characters and at most 72 bytes.")
+        raise PasswordFieldError("password", "Use a password of at least 8 characters and at most 72 bytes.")
     if password != request.form.get("confirm_password"):
-        raise ValueError("The passwords don’t match.")
+        raise PasswordFieldError("confirm_password", "The passwords don’t match.")
     return password
 
 
-def complete_login(result, *, pro, join_code=None, establishment=None, change_owner=None):
+def google_identity(user):
+    return next((identity for identity in getattr(user, "identities", None) or []
+                 if identity.provider == "google"), None)
+
+
+def password_status(user):
+    if getattr(user, "identities", None) is None:
+        return None
+    try:
+        url, key = auth_settings()
+        response = auth_http().post(
+            f"{url}/rest/v1/rpc/sogra_has_password",
+            headers={"apikey": key, "Authorization": f"Bearer {g.access_token}"},
+            json={},
+        )
+        response.raise_for_status()
+        has_password = response.json()
+        return has_password if isinstance(has_password, bool) else None
+    except (RuntimeError, ValueError, httpx.HTTPError):
+        return None
+
+
+def update_settings_password(user, *, has_password):
+    password = new_password()
+    current = request.form.get("current_password", "")
+    data = {"password": password}
+    if has_password:
+        if not current:
+            raise PasswordFieldError("current_password", "Enter your current password.")
+        if len(current.encode("utf-8")) > 72:
+            raise PasswordFieldError("current_password", "Check your current password.")
+        if login_rate_limited(verified_email(user)):
+            raise PasswordFieldError("current_password", "Too many attempts. Try again in 10 minutes.")
+        try:
+            proof = auth_client().sign_in_with_password({"email": verified_email(user), "password": current})
+        except AuthApiError as error:
+            if error.code == "invalid_credentials":
+                raise PasswordFieldError("current_password", "Your current password is incorrect.") from None
+            raise
+        if not proof.session or not proof.user or proof.user.id != user.id:
+            raise PasswordFieldError("current_password", "Your current password is incorrect.")
+        data["current_password"] = current
+    url, key = auth_settings()
+    try:
+        response = auth_http().put(
+            f"{url}/auth/v1/user", json=data,
+            headers={"apikey": key, "Authorization": f"Bearer {g.access_token}"},
+        )
+        response.raise_for_status()
+    finally:
+        if has_password:
+            try:
+                # Close the temporary session used to verify the current password.
+                auth_http().post(
+                    f"{url}/auth/v1/logout", params={"scope": "local"},
+                    headers={"apikey": key, "Authorization": f"Bearer {proof.session.access_token}"},
+                )
+            except httpx.HTTPError:
+                pass
+
+
+def render_settings(user, *, pro=False, status=200, **page):
+    action = request.form.get("action") if request.method == "POST" else None
+    back = url_for("pro_settings" if pro else "customer_settings")
+    linked = google_identity(user) is not None
+    if action == "google" and not linked:
+        try:
+            verifier = secrets.token_urlsafe(48)
+            email = verified_email(user)
+            destination = google_authorize_url(verifier, login_hint=email)
+            session["email_auth"] = {
+                "flow": "link_google", "pro": pro, "email": email, "verifier": verifier,
+                "owner": user.id, "session_id": session[session_key(pro)],
+                "expires": int(time.time()) + 600,
+            }
+            return redirect(destination, code=303)
+        except (RuntimeError, httpx.HTTPError):
+            page["google_error"] = "Google is temporarily unavailable. Please try again."
+            status = 503
+
+    has_password = password_status(user)
+    if action == "password":
+        if has_password is None:
+            page["password_error"] = "Password settings are temporarily unavailable."
+            status = 503
+        else:
+            try:
+                update_settings_password(user, has_password=has_password)
+                flash("Password changed." if has_password else "Password created.", "success")
+                return redirect(back, code=303)
+            except PasswordFieldError as error:
+                page.update(password_field=error.field, password_error=str(error))
+                status = 400
+            except httpx.HTTPStatusError as error:
+                if error.response.status_code in {400, 422}:
+                    page.update(password_field="password", password_error="Choose a different password or use Forgot password? to reset it.")
+                    status = 400
+                else:
+                    page["password_error"] = "Unable to update your password. Please try again."
+                    status = 502
+            except (AuthError, httpx.HTTPError, RuntimeError):
+                page["password_error"] = "Unable to update your password. Please try again."
+                status = 502
+    return render_template("settings.html", **page, pro=pro, has_password=has_password,
+                           google_linked=linked, sign_in_method=getattr(g, "sign_in_method", None)), status
+
+
+def complete_login(result, *, pro, join_code=None, establishment=None, change_owner=None, method=None):
     user = result.user
     path = app.config["LOYALTY_DB"]
     try:
@@ -926,6 +1065,10 @@ def complete_login(result, *, pro, join_code=None, establishment=None, change_ow
     session.pop("email_auth", None)
     session.permanent = True
     session[key] = session_id
+    if method:
+        session[f"{key}_method"] = method
+    elif not change_owner:
+        session.pop(f"{key}_method", None)
     session.pop("verified_pro_registration" if pro else "join_code", None)
     if change_owner:
         flash("Sign-in email updated.", "success")
@@ -991,7 +1134,7 @@ def email_form(*, register=False, pro=False, join=None):
                 if not result.session or verified_email(result.user) != email:
                     return render_template("email_auth.html", **page,
                                            error="Check your email to confirm your account before signing in."), 401
-                return complete_login(result, pro=pro, join_code=pending["join_code"])
+                return complete_login(result, pro=pro, join_code=pending["join_code"], method="password")
 
             response = request_email_link(email, register=register, verifier=verifier)
             if not response.is_success:
@@ -1143,6 +1286,8 @@ def confirm_email():
     join_code = pending.get("join_code") if pending else None
     change_owner = pending.get("email_change_owner") if pending else None
     flow = pending.get("flow") if pending else None
+    if flow == "link_google":
+        return confirm_google_link(pending, code)
     back = "join_program" if join_code else "pro_login" if pending and pending["pro"] else "login"
     if change_owner:
         back = "pro_settings"
@@ -1173,7 +1318,8 @@ def confirm_email():
                     session["password_recovery"] = {"id": session_id, "pro": pending["pro"], "join_code": join_code}
                     return redirect(url_for("reset_password"))
                 return complete_login(result, pro=pending["pro"], join_code=join_code,
-                                      establishment=pending["establishment"], change_owner=change_owner)
+                                      establishment=pending["establishment"], change_owner=change_owner,
+                                      method=None if change_owner else "google" if flow == "google" else "email")
             except loyalty.AccountTypeMismatch as error:
                 session.pop("email_auth", None)
                 back_args = {}
@@ -1205,8 +1351,38 @@ def confirm_email():
     ), 400
 
 
+def confirm_google_link(pending, code):
+    session.pop("email_auth", None)
+    pro = pending["pro"]
+    back = url_for("pro_settings" if pro else "customer_settings")
+    current = authenticated_user(pro=pro)
+    if not current:
+        return redirect(url_for("pro_login" if pro else "login"))
+    if (not code or pending["expires"] <= time.time() or pending["owner"] != current.id
+            or pending["session_id"] != session.get(session_key(pro))):
+        flash("Start again from Settings to link your Google account.", "error")
+        return redirect(back, code=303)
+    try:
+        result = auth_client().exchange_code_for_session({
+            "auth_code": code, "code_verifier": pending["verifier"],
+        })
+    except (AuthError, httpx.HTTPError, RuntimeError):
+        flash("Google couldn’t finish the connection. Please try again.", "error")
+        return redirect(back, code=303)
+    linked = result.user if result.session else None
+    identity = google_identity(linked)
+    google_email = ((identity.identity_data or {}).get("email") or "").lower() if identity else None
+    if (linked and identity and linked.id == current.id
+            and google_email == verified_email(linked) == verified_email(current) == pending["email"]):
+        flash("Google account linked.", "success")
+    else:
+        flash("Choose the Google account that matches your sign-in email.", "error")
+    return redirect(back, code=303)
+
+
 def end_browser_session(*, pro):
     key = session_key(pro)
+    session.pop(f"{key}_method", None)
     auth_sessions.revoke(auth_session_path(), session.pop(key, None))
     if "auth_session_id" in session or "access_token" in session:
         authenticated_user(pro=pro)

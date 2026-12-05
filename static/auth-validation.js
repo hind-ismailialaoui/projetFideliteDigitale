@@ -13,7 +13,7 @@ function fieldError(input) {
   if (input.minLength > 0 && value.length < input.minLength) {
     return `Please use at least ${input.minLength} characters.`;
   }
-  if (input.type === 'password' && new TextEncoder().encode(value).length > 72) {
+  if (input.autocomplete.endsWith('password') && new TextEncoder().encode(value).length > 72) {
     return 'This password is too long.';
   }
   if (input.name === 'confirm_password' && value !== input.form.elements.namedItem('password').value) {
@@ -24,12 +24,18 @@ function fieldError(input) {
 
 for (const form of document.querySelectorAll('form[data-auth-validation]')) {
   const fields = [...form.querySelectorAll('.field input:not([readonly])')].map(input => {
-    const feedback = document.createElement('p');
-    feedback.id = `${input.id}-error`;
-    feedback.className = 'auth-field-error';
-    feedback.hidden = true;
-    input.after(feedback);
-    return { input, feedback, description: input.getAttribute('aria-describedby') };
+    const feedbackId = `${input.id}-error`;
+    let feedback = document.getElementById(feedbackId);
+    if (!feedback) {
+      feedback = document.createElement('p');
+      feedback.id = feedbackId;
+      feedback.className = 'auth-field-error';
+      feedback.hidden = true;
+      input.after(feedback);
+    }
+    const description = (input.getAttribute('aria-describedby') || '').split(/\s+/)
+      .filter(id => id !== feedbackId).join(' ');
+    return { input, feedback, description };
   });
 
   function showError(field, message) {
@@ -66,4 +72,15 @@ for (const form of document.querySelectorAll('form[data-auth-validation]')) {
   });
 
   form.noValidate = true;
+}
+
+for (const toggle of document.querySelectorAll('[data-password-toggle]')) {
+  const input = document.getElementById(toggle.getAttribute('aria-controls'));
+  const label = toggle.getAttribute('aria-label').slice(5);
+  toggle.hidden = false;
+  toggle.addEventListener('click', () => {
+    const reveal = input.type === 'password';
+    input.type = reveal ? 'text' : 'password';
+    toggle.setAttribute('aria-label', `${reveal ? 'Hide' : 'Show'} ${label}`);
+  });
 }

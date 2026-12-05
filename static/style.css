@@ -682,92 +682,6 @@ a {
 }
 
 /* Fenêtre Settings, visible uniquement après clic sur l'icône. */
-.settings-dialog {
-  width: min(320px, calc(100% - 32px)); /* Largeur maximale avec marge sur mobile. */
-  padding: 20px; /* Espace intérieur de la fenêtre. */
-  border: 1px solid var(--border); /* Contour de la fenêtre. */
-  border-radius: var(--radius-small); /* Arrondi des coins. */
-}
-
-.settings-dialog::backdrop {
-  background: rgba(0, 0, 0, 0.25); /* Assombrit la page derrière la fenêtre. */
-}
-
-.settings-heading {
-  display: flex; /* Place le titre et la fermeture sur une ligne. */
-  justify-content: space-between; /* Fermeture à droite. */
-  align-items: center; /* Alignement vertical. */
-  margin-bottom: 16px; /* Distance avant les actions. */
-}
-
-.settings-heading h2 {
-  margin: 0; /* Retire les marges par défaut du titre. */
-  font-size: 18px; /* Taille du titre Settings. */
-}
-
-.settings-actions button,
-.settings-link {
-  display: grid; /* Centre les textes Account et Logout. */
-  place-items: center; /* Centre dans les deux directions. */
-  margin-bottom: 8px; /* Espace entre les actions. */
-  text-decoration: none; /* Retire le soulignement du lien Account. */
-  width: 100%; /* Largeur du bouton Logout. */
-  height: 36px; /* Hauteur du bouton Logout. */
-  border: 1px solid var(--border); /* Contour du bouton. */
-  border-radius: var(--radius-small); /* Arrondi du bouton. */
-  background: #fff; /* Fond du bouton. */
-  color: var(--text); /* Couleur du texte. */
-  font: inherit; /* Police commune au site. */
-  cursor: pointer; /* Curseur cliquable. */
-}
-
-/* Logout : couleurs distinctes pour l'action de déconnexion. */
-.settings-actions .logout-button {
-  background: #fff1f0; /* Fond rouge clair. */
-  color: #b42318; /* Texte rouge. */
-  border-color: #d92d20; /* Contour rouge. */
-}
-
-.settings-actions .logout-button:hover {
-  background: #fee4e2; /* Fond légèrement plus soutenu au survol. */
-}
-
-/* Page Account : formulaire ouvert, sans cadre supplémentaire. */
-.account-page {
-  padding: 40px 18px; /* Marges autour du formulaire sur tous les écrans. */
-}
-
-.account-shell {
-  max-width: 360px; /* Largeur maximale de la page Account. */
-  margin: 0 auto; /* Centre le formulaire horizontalement. */
-}
-
-.account-heading {
-  display: flex; /* Place le titre et la fermeture sur une ligne. */
-  align-items: center; /* Centre verticalement. */
-  justify-content: space-between; /* Fermeture à droite. */
-  margin-bottom: 24px; /* Espace avant les champs. */
-}
-
-.account-heading h1 {
-  margin: 0; /* Supprime la marge native du titre. */
-  font-size: 24px; /* Taille du titre Account. */
-}
-
-.account-heading a {
-  text-decoration: none; /* Aucun soulignement sur la fermeture. */
-}
-
-.account-form input {
-  height: 40px; /* Hauteur des champs de profil. */
-  font-size: 14px; /* Taille des valeurs dans les champs. */
-}
-
-.account-form input[readonly] {
-  background: #f4f5f4; /* Identifie visuellement le numéro non modifiable. */
-  color: var(--muted); /* Couleur du numéro en lecture seule. */
-}
-
 .city-options {
   max-height: 12rem;
   overflow: auto;
@@ -818,18 +732,6 @@ a {
   display: none; /* Cache la coche dès que l'adresse est modifiée. */
 }
 
-.account-save {
-  width: 100%; /* Bouton Save de la largeur du formulaire. */
-  height: 40px; /* Hauteur du bouton. */
-  margin-top: 24px; /* Espace au-dessus de Save, placé en bas. */
-  border: 0; /* Retire la bordure native. */
-  border-radius: var(--radius-small); /* Arrondi du bouton. */
-  background: var(--black); /* Couleur du bouton. */
-  color: #fff; /* Couleur du texte. */
-  font: inherit; /* Police du site. */
-  font-size: 14px; /* Taille du texte Save. */
-  cursor: pointer; /* Indique que le bouton est cliquable. */
-}
 
 /* MOBILE : ces réglages s'appliquent si la fenêtre mesure 600px ou moins.
  * Ils remplacent les mêmes propriétés définies plus haut.
@@ -897,4 +799,55 @@ a {
   font-size: 12px; /* Taille du message. */
   line-height: 1.5; /* Espacement des lignes du message. */
   overflow-wrap: anywhere; /* Garde les messages dans le cadre du formulaire. */
+}
+
+.settings-nav,
+.settings-button {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2.75rem;
+  padding: 0.55rem 0.85rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.875rem;
+  font-weight: 650;
+  line-height: 1.3;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.settings-nav:hover,
+.settings-secondary:hover {
+  background: #f5f5f5;
+}
+
+.settings-button {
+  border-color: #191919;
+  background: #191919;
+  color: #fff;
+}
+
+.settings-button:hover {
+  background: #303030;
+}
+
+.settings-secondary {
+  border-color: var(--border);
+  background: #fff;
+  color: var(--text);
+}
+
+.settings-danger {
+  border-color: #d54d49;
+  background: #fff1f0;
+  color: #a3211e;
+}
+
+.settings-danger:hover {
+  background: #fee4e2;
 }

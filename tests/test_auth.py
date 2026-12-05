@@ -455,6 +455,79 @@ class AuthTests(unittest.TestCase):
             'display_name': 'Alex', 'city': 'Lyon', 'city_code': '69123', 'customer_profile_completed': True,
         })
 
+    @patch('app.password_status', return_value=True)
+    @patch('app.google_authorize_url', return_value='https://auth.example.org/authorize')
+    def test_settings_google_link_preserves_account_and_session_method(self, authorize, password_status):
+        self.user.identities = [SimpleNamespace(provider='email')]
+        session_id = self.sign_in()
+        self.assertIn(b'href="/settings"', self.client.get('/home').data)
+        settings = self.client.get('/settings')
+        self.assertIn(b'Signed in with email', settings.data)
+        self.assertIn(b'Link Google account', settings.data)
+        self.assertIn(b'Log out', settings.data)
+        original_result = self.auth.exchange_code_for_session.return_value
+        self.assertEqual(self.post('/settings', action='google').status_code, 303)
+        self.assertEqual(authorize.call_args.kwargs['login_hint'], self.EMAIL)
+        wrong_user = SimpleNamespace(
+            id='merchant', email='shop@example.org', email_confirmed_at='2026-01-01',
+            identities=[SimpleNamespace(provider='google', identity_data={'email': 'shop@example.org'})],
+        )
+        self.auth.exchange_code_for_session.return_value = SimpleNamespace(
+            user=wrong_user, session=original_result.session,
+        )
+        self.assertEqual(self.client.get('/auth/confirm?code=wrong-google').location, '/settings')
+        self.assertIn(b'Choose the Google account that matches', self.client.get('/settings').data)
+        self.assertEqual(self.post('/settings', action='google').status_code, 303)
+        self.user.identities.append(SimpleNamespace(provider='google', identity_data={'email': self.EMAIL}))
+        self.auth.exchange_code_for_session.return_value = original_result
+        self.assertEqual(self.client.get('/auth/confirm?code=correct-google').location, '/settings')
+        result = self.client.get('/settings')
+        self.assertIn(b'Google account linked.', result.data)
+        self.assertIn(b'Signed in with email', result.data)
+        self.assertNotIn(b'Link Google account', result.data)
+        with self.client.session_transaction() as browser:
+            self.assertEqual(browser['customer_auth_session_id'], session_id)
+
+    @patch('app.auth_settings', return_value=('https://auth.example.org', 'key'))
+    @patch('app.auth_http')
+    def test_settings_create_and_change_password_with_server_side_confirmation(self, auth_http, auth_settings):
+        self.user.identities = [SimpleNamespace(provider='google')]
+        self.sign_in()
+        http = auth_http.return_value
+        http.post.return_value = self.provider_response(200)
+        http.post.return_value.json = lambda: False
+        page = self.client.get('/settings')
+        self.assertIn(b'Create password', page.data)
+        self.assertNotIn(b'name="current_password"', page.data)
+        self.assertEqual(http.post.call_args.args[0], 'https://auth.example.org/rest/v1/rpc/sogra_has_password')
+        payload = {'action': 'password', 'password': 'valid-new-password', 'confirm_password': 'valid-new-password'}
+        mismatch = self.post('/settings', **{**payload, 'confirm_password': 'different-password'})
+        self.assertEqual(mismatch.status_code, 400)
+        self.assertIn(b'id="confirm_password-error"', mismatch.data)
+        http.put.assert_not_called()
+        self.assertEqual(self.post('/settings', **payload).location, '/settings')
+        self.assertEqual(http.put.call_args.kwargs['json'], {'password': payload['password']})
+
+        http.post.return_value.json = lambda: True
+        page = self.client.get('/settings')
+        self.assertIn(b'Change password', page.data)
+        self.assertIn(b'name="current_password"', page.data)
+        http.put.reset_mock()
+        self.auth.sign_in_with_password.side_effect = AuthApiError('Invalid password', 400, 'invalid_credentials')
+        failure = self.post('/settings', **payload, current_password='incorrect-password')
+        self.assertEqual(failure.status_code, 400)
+        self.assertIn(b'Your current password is incorrect.', failure.data)
+        http.put.assert_not_called()
+        self.auth.sign_in_with_password.side_effect = None
+        self.auth.sign_in_with_password.return_value = SimpleNamespace(
+            user=self.user, session=SimpleNamespace(access_token='temporary-password-proof'),
+        )
+        self.assertEqual(self.post('/settings', **payload, current_password='valid-old-password').location, '/settings')
+        self.assertEqual(http.put.call_args.kwargs['json'], {
+            'password': payload['password'], 'current_password': 'valid-old-password',
+        })
+        self.assertEqual(http.post.call_args.kwargs['params'], {'scope': 'local'})
+
     def sign_in(self, path='/login', *, email=None):
         pro = path == '/pro/login'
         if not pro:

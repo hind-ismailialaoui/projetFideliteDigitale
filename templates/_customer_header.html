@@ -1,0 +1,9 @@
+<header class="home-header">
+  <a href="{{ url_for('preview_home' if preview else 'home') }}">
+    <img class="home-logo" src="{{ url_for('static', filename='brand/sogra-nom.png') }}" alt="SOGRA" width="432" height="120">
+  </a>
+  {% if show_customer_settings %}
+    {% set settings_href = url_for('preview_account' if preview else 'customer_settings') %}
+    {% include '_settings_link.html' %}
+  {% endif %}
+</header>

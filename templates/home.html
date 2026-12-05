@@ -10,12 +10,8 @@
   <script type="module" src="{{ url_for('static', filename='loyalty.js') }}"></script>
 </head>
 <body{% if initial_card %} data-initial-card="{{ initial_card }}"{% endif %}>
-  <header class="home-header">
-    <img class="home-logo" src="{{ url_for('static', filename='brand/sogra-nom.png') }}" alt="SOGRA" width="432" height="120">
-    <button class="icon-button" type="button" aria-label="Settings" title="Settings" onclick="document.getElementById('settings').showModal()">
-      <img src="/static/icons/settings.svg" alt="" width="22" height="22">
-    </button>
-  </header>
+  {% set show_customer_settings = true %}
+  {% include '_customer_header.html' %}
   <main class="welcome-page">
     <h1>Welcome{% if display_name %}, {{ display_name }}{% endif %}</h1>
 
@@ -81,20 +77,5 @@
       </button>
     </li>
   </template>
-  <dialog id="settings" class="settings-dialog" aria-labelledby="settings-title">
-    <div class="settings-heading">
-      <h2 id="settings-title">Settings</h2>
-      <form method="dialog">
-        <button class="icon-button" type="submit" aria-label="Close settings" title="Close">&times;</button>
-      </form>
-    </div>
-    <div class="settings-actions">
-      <a class="settings-link" href="{{ url_for('preview_account' if preview else 'account') }}">Account</a>
-    </div>
-    <form class="settings-actions" action="/logout" method="POST">
-      <input type="hidden" name="csrf_token" value="{{ session.csrf_token }}">
-      <button class="logout-button" type="submit">Logout</button>
-    </form>
-  </dialog>
 </body>
 </html>
