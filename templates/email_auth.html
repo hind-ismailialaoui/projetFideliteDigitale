@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   {% set heading = title or ('Check your email' if sent else
-    (join.name if join else 'Register for SOGRA Pro' if register and pro else 'SOGRA Pro Login' if pro else
+    (join.name if join else 'Register for SOGRA Pro' if register and pro else 'Log in to SOGRA Pro' if pro else
     'Register' if register else 'Login')) %}
   <title>SOGRA — {{ heading }}</title>
   {% include '_favicon.html' %}
@@ -12,7 +12,7 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='site.css') }}">
   <script type="module" src="{{ url_for('static', filename='auth-validation.js') }}"></script>
 </head>
-<body class="sogra-access">
+<body class="sogra-access{% if pro and (register or request.endpoint == 'pro_login') %} pro-auth-page{% endif %}">
   <main class="auth-page">
     <section class="auth-shell{% if establishment %} pro-confirm-shell{% endif %}">
       <a href="{{ url_for('landing') }}" aria-label="SOGRA home"{% if pro %} class="auth-pro-brand"{% endif %}>

@@ -31,7 +31,7 @@
 }
 
 .site-brand img {
-  width: 6rem;
+  width: 6.625rem;
   height: auto;
 }
 
@@ -1333,6 +1333,32 @@
   border-radius: var(--radius-panel);
 }
 
+.sogra-access.pro-auth-page {
+  background: var(--site-ink);
+  color: var(--site-white);
+}
+
+.pro-auth-page .auth-pro-brand .brand-logo {
+  filter: brightness(0) invert(1);
+}
+
+.pro-auth-page .auth-card,
+.pro-auth-page .pro-confirm-card {
+  color: var(--site-ink);
+}
+
+.pro-auth-page .auth-shell > .auth-note,
+.pro-auth-page .switch-page,
+.pro-auth-page .switch-page a {
+  color: var(--site-white);
+}
+
+.pro-auth-page .auth-pro-brand:focus-visible,
+.pro-auth-page .switch-page a:focus-visible {
+  outline: 2px solid var(--site-white);
+  outline-offset: 3px;
+}
+
 .sogra-access .auth-card .field input,
 .sogra-access .auth-card .field select,
 .sogra-access .auth-card button[type="submit"] {
@@ -1469,18 +1495,21 @@
 
 @media (max-width: 680px) {
   .sogra-landing .site-header-inner {
-    grid-template-columns: minmax(0, 1fr);
-    justify-items: center;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
   }
 
   .site-nav-pro {
     display: none;
   }
 
-  .sogra-landing .site-brand,
-  .sogra-landing .site-nav {
+  .sogra-landing .site-brand {
     grid-column: 1;
-    justify-self: center;
+    justify-self: start;
+  }
+
+  .sogra-landing .site-nav {
+    grid-column: 2;
   }
 }
 
@@ -1496,9 +1525,8 @@
 
 @media (max-width: 420px) {
   .site-brand img {
-    width: 4.65rem;
+    width: 5.125rem;
   }
-
 }
 
 .settings-layout .home-header,

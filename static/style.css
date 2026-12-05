@@ -74,7 +74,7 @@ a {
 /* Logo SOGRA sur les écrans de connexion et de profil. */
 .brand-logo {
   display: block; /* Place le logo sur sa propre ligne. */
-  width: 144px; /* Largeur du logo. */
+  width: 160px; /* Largeur du logo. */
   height: auto; /* Conserve les proportions du logo. */
   margin: 0 auto 12px; /* Aucun espace en haut, centrage horizontal, espace sous le logo. */
 }
@@ -266,7 +266,7 @@ a {
 }
 
 .home-logo {
-  width: 112px; /* Largeur du logo dans le header. */
+  width: 124px; /* Largeur du logo dans le header. */
   height: auto; /* Conserve les proportions du logo. */
 }
 
@@ -748,7 +748,7 @@ a {
   }
 
   .brand-logo {
-    width: 124px; /* Largeur du logo sur mobile. */
+    width: 138px; /* Largeur du logo sur mobile. */
     margin-bottom: 11px; /* Espace sous le logo sur mobile. */
   }
 
