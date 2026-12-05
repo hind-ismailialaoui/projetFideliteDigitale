@@ -77,6 +77,63 @@ class AuthTests(unittest.TestCase):
         self.assertEqual(self.client.get('/account-recovery').status_code, 404)
         self.assertEqual(self.client.get('/choose-name').status_code, 404)
 
+    @patch('app.request_password_email')
+    def test_signed_in_customer_can_register_with_another_email(self, send):
+        previous = self.sign_in()
+        landing = self.client.get('/')
+        self.assertIn(b'href="/login">Log in', landing.data)
+        self.assertIn(b'href="/register">Register', landing.data)
+        self.assertEqual(self.client.get('/login').location, '/home')
+        registration = self.client.get('/register')
+        self.assertEqual(registration.status_code, 200)
+        self.assertIn(b'Use a different email to create another account.', registration.data)
+        self.assertIn(b'Back to my cards', registration.data)
+        self.assertIn(b'name="confirm_password"', registration.data)
+        password = {'password': 'valid-new-password', 'confirm_password': 'valid-new-password'}
+        self.assertEqual(self.post('/register', email=self.EMAIL.upper(), **password).status_code, 400)
+        send.assert_not_called()
+
+        new_user = SimpleNamespace(
+            id='new-customer', email='new@example.org', email_confirmed_at='2026-01-01', user_metadata={},
+        )
+        self.assertEqual(self.post('/register', email=new_user.email, **password).status_code, 200)
+        self.assertEqual(send.call_args.args[0], new_user.email)
+        self.assertEqual(self.client.get('/home').status_code, 200)
+        self.assertIsNotNone(auth_sessions.get(auth_session_path(), previous))
+        self.auth.exchange_code_for_session.return_value = SimpleNamespace(
+            user=new_user, session=SimpleNamespace(access_token='new-access', refresh_token='new-refresh'),
+        )
+        self.auth.get_user.side_effect = lambda token: SimpleNamespace(
+            user=new_user if token == 'new-access' else self.user,
+        )
+        self.assertEqual(self.client.get('/auth/confirm?code=new-customer-code').location, '/home')
+        self.assertIsNone(auth_sessions.get(auth_session_path(), previous))
+        self.assertEqual(self.client.get('/home').location, '/account')
+
+    @patch('app.google_authorize_url', return_value='https://auth.example.org/authorize')
+    def test_signed_in_customer_can_register_with_another_google_account(self, authorize):
+        previous = self.sign_in()
+        self.user.identities = [SimpleNamespace(provider='google')]
+        self.assertEqual(self.post('/register', action='google').status_code, 303)
+        response = self.client.get('/auth/confirm?code=current-google-account')
+        self.assertEqual(response.status_code, 409)
+        self.assertIn(b'Use a different email to register.', response.data)
+        self.assertIn(b'href="/register"', response.data)
+        self.assertIsNotNone(auth_sessions.get(auth_session_path(), previous))
+        self.assertEqual(self.client.get('/home').status_code, 200)
+
+        other_user = SimpleNamespace(
+            id='second-google-customer', email='new-google@example.org',
+            email_confirmed_at='2026-01-01', user_metadata={},
+        )
+        self.auth.exchange_code_for_session.return_value = SimpleNamespace(
+            user=other_user, session=SimpleNamespace(access_token='other-access', refresh_token='other-refresh'),
+        )
+        self.assertEqual(self.post('/register', action='google').status_code, 303)
+        self.assertEqual(self.client.get('/auth/confirm?code=other-google-account').location, '/home')
+        self.assertEqual(loyalty.account_type(self.database, other_user.id), 'customer')
+        self.assertIsNone(auth_sessions.get(auth_session_path(), previous))
+
     def test_otp_request_sends_the_pkce_challenge_and_return_url(self):
         with patch('app.auth_settings', return_value=('https://project.supabase.co', 'test-key')):
             with patch('app.httpx.post') as post:

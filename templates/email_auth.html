@@ -56,6 +56,8 @@
       {% else %}
       {% if join %}
       <p class="auth-note">Collect {{ join.stamp_goal }} {{ 'stamp' if join.stamp_goal == 1 else 'stamps' }}{% if join.reward %} to earn {{ join.reward }}{% endif %}.</p>
+      {% elif registering_another_account %}
+      <p class="auth-note">You’re signed in. Use a different email to create another account.</p>
       {% endif %}
       {% set form_args = request.view_args if not join or register else {'code': join.code, 'mode': 'login'} %}
       <form class="auth-card" action="{{ url_for(request.endpoint, **form_args) }}" method="POST" data-auth-validation>
@@ -106,7 +108,9 @@
       </form>
       {% if not signed_in and (password_auth or not join) %}
       <p class="switch-page">
-        {% if register %}
+        {% if registering_another_account %}
+          <a href="{{ url_for('home') }}">Back to my cards</a>
+        {% elif register %}
           Already registered? <a href="{{ url_for('join_program', code=join.code, mode='login') if join else url_for('pro_login' if pro else 'login') }}">Log in</a>
         {% else %}
           New here? <a href="{{ url_for('join_program', code=join.code) if join else url_for('pro_register' if pro else 'register') }}">Register</a>

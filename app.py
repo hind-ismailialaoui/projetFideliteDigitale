@@ -1080,6 +1080,9 @@ def complete_login(result, *, pro, join_code=None, establishment=None, change_ow
 
 def email_form(*, register=False, pro=False, join=None):
     user = authenticated_user(pro=pro)
+    current_customer = user if register and not pro and not join else None
+    if current_customer:
+        user = None
     email = verified_email(user) if user else request.form.get("email", "").strip()
     registering_pro = pro and register
     path = app.config["LOYALTY_DB"]
@@ -1094,7 +1097,7 @@ def email_form(*, register=False, pro=False, join=None):
     page = {
         "pro": pro, "register": register, "signed_in": bool(user), "email": email[:254],
         "siret": siret[:32], "siret_locked": bool(profile), "contact_email": app.config["PRO_CONTACT_EMAIL"],
-        "join": join, "password_auth": True,
+        "join": join, "password_auth": True, "registering_another_account": bool(current_customer),
     }
     error, status = None, 200
     if request.method == "POST":
@@ -1102,6 +1105,8 @@ def email_form(*, register=False, pro=False, join=None):
         use_password = not google and ("password" in request.form or request.form.get("action") == "password")
         try:
             email = None if google and not user else normalized_email(email)
+            if current_customer and email == verified_email(current_customer):
+                raise ValueError("This is your current sign-in email. Use a different address to register.")
             if login_rate_limited(email):
                 return render_template("email_auth.html", **page,
                                        error="Too many attempts. Please try again in 10 minutes."), 429
@@ -1116,6 +1121,8 @@ def email_form(*, register=False, pro=False, join=None):
                 "establishment": establishment, "expires": int(time.time()) + 3600,
                 "join_code": join["code"] if join else None,
             }
+            if current_customer:
+                pending["current_customer_id"] = current_customer.id
             if google:
                 authorize_url = google_authorize_url(verifier)
                 session["email_auth"] = {**pending, "flow": "google"}
@@ -1305,6 +1312,13 @@ def confirm_email():
         email = verified_email(result.user) if result and result.session else None
         if (email and (flow == "google" or email == pending["email"])
                 and (not change_owner or result.user.id == change_owner)):
+            if result.user.id == pending.get("current_customer_id"):
+                session.pop("email_auth", None)
+                return render_template(
+                    "email_auth.html", title="Use a different email",
+                    message="You’re already signed in with this account. Use a different email to register.",
+                    back="register", back_label="Try another email",
+                ), 409
             try:
                 if flow == "recovery":
                     check_account_type(result.user, pro=pending["pro"])
