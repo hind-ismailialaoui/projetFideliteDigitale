@@ -9,24 +9,11 @@ const previewState = document.querySelector('#card-preview-state');
 const min = Number(goal.min);
 const max = Number(goal.max);
 const steps = form.querySelectorAll('[data-stamp-step]');
-const webPreview = document.querySelector('.pro-card-previews [data-wallet-card]:not(.wallet-card-native-preview)');
-const qrCaption = webPreview ? addWebQrPreview(webPreview) : null;
+const qrCaption = document.querySelector('[data-web-preview-caption]');
 let previewGoal = goal.valueAsNumber;
 const artworkPreviews = new Map();
 const maxImageMb = Number(form.querySelector('[data-image-limit-mb]')?.dataset.imageLimitMb || 1);
 const maxImageSize = maxImageMb * 1024 * 1024;
-
-function addWebQrPreview(card) {
-  const figure = document.createElement('figure');
-  figure.className = 'loyalty-member-qr';
-  const image = new Image(148, 148);
-  image.src = new URL('./brand/preview-qr.png', import.meta.url).href;
-  image.alt = 'Example QR code';
-  const caption = document.createElement('figcaption');
-  figure.append(image, caption);
-  card.after(figure);
-  return caption;
-}
 
 function previewArtwork(kind) {
   const field = form.elements.namedItem(kind);

@@ -51,7 +51,7 @@
             </form>
           </details>
         {% else %}
-          <form class="settings-form" method="post" action="{{ settings_action }}">
+          <form class="settings-form" method="post" action="{{ settings_action }}" data-auth-validation>
             <input type="hidden" name="csrf_token" value="{{ session.csrf_token }}">
             {% if error %}<p class="auth-field-error" role="alert">{{ error }}</p>{% endif %}
             <dl class="settings-facts">

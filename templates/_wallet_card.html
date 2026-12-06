@@ -3,7 +3,12 @@
 <div class="wallet-card{% if wallet_preview %} wallet-card-native-preview{% endif %}" data-wallet-card>
   <div class="wallet-card-header">
     <div class="wallet-card-brand">
+      {% if wallet_preview %}
+      {% set default_logo = url_for('static', filename='wallet/icon@3x.png') %}
+      <img class="wallet-card-logo" data-wallet-logo data-wallet-fallback="{{ default_logo }}" src="{{ default_logo }}" alt="">
+      {% else %}
       <img class="wallet-card-logo" data-wallet-logo alt="" hidden>
+      {% endif %}
       <strong data-wallet-name>{{ wallet_card.name or 'Your business' }}</strong>
     </div>
     <div class="wallet-card-progress">

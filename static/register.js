@@ -14,6 +14,12 @@ function checkSelection() {
   cityInput.setCustomValidity(cityCode.value || !cityInput.value.trim() ? '' : 'Select a city from the list.');
 }
 
+function showCityStatus(message, isError = false) {
+  cityStatus.textContent = message;
+  cityStatus.classList.toggle('auth-field-error', isError);
+  cityStatus.classList.toggle('field-help', !isError);
+}
+
 checkSelection();
 cityInput.addEventListener('keydown', event => {
   if (event.key === 'ArrowDown' && !cityOptions.hidden) {
@@ -34,20 +40,20 @@ cityInput.addEventListener('input', () => {
   cityCode.value = '';
   checkSelection();
   hideOptions();
-  cityStatus.textContent = '';
+  showCityStatus('');
   const query = cityInput.value.trim();
   if (query.length < 2) return;
 
   timer = setTimeout(async () => {
     controller = new AbortController();
     const { signal } = controller;
-    cityStatus.textContent = 'Searching cities…';
+    showCityStatus('Searching cities…');
     try {
       const response = await fetch(`/api/cities?q=${encodeURIComponent(query)}`, { signal });
       if (!response.ok) throw new Error('City search unavailable');
       const cities = await response.json();
       if (signal.aborted || cityInput.value.trim() !== query) return;
-      cityStatus.textContent = cities.length ? '' : 'No matching city.';
+      showCityStatus(cities.length ? '' : 'No matching city.', !cities.length);
       cityOptions.replaceChildren(...cities.map(city => {
         const item = document.createElement('li');
         const button = document.createElement('button');
@@ -58,6 +64,7 @@ cityInput.addEventListener('input', () => {
           cityCode.value = city.code;
           checkSelection();
           hideOptions();
+          cityInput.dispatchEvent(new Event('change', { bubbles: true }));
           cityInput.focus();
         });
         item.append(button);
@@ -66,7 +73,7 @@ cityInput.addEventListener('input', () => {
       cityOptions.hidden = !cities.length;
     } catch (error) {
       if (!signal.aborted && cityInput.value.trim() === query) {
-        cityStatus.textContent = 'City search unavailable. Please try again.';
+        showCityStatus('City search unavailable. Please try again.', true);
       }
     }
   }, 250);

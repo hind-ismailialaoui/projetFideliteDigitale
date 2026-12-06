@@ -1,13 +1,19 @@
+{% set field_errors = field_errors | default({}) %}
 <div class="field">
-  <label for="display-name">Preferred name{{ '' if setup else ' (optional)' }}</label>
+  <label for="display-name">Preferred name</label>
   <input id="display-name" name="display_name" type="text" autocomplete="nickname" maxlength="40"
-         value="{{ profile.display_name }}" {% if setup %}required{% endif %}>
+         value="{{ profile.display_name }}" required
+         {% if field_errors.display_name %}aria-invalid="true" aria-describedby="display-name-error"{% endif %}>
+  <p id="display-name-error" class="auth-field-error" aria-live="polite"{% if not field_errors.display_name %} hidden{% endif %}>{{ field_errors.display_name }}</p>
 </div>
 <div class="field">
-  <label for="city">City of residence{{ '' if setup else ' (optional)' }}</label>
+  <label for="city">City of residence</label>
   <input id="city" name="city" type="text" placeholder="City or postal code" autocomplete="off"
-         maxlength="150" aria-describedby="city-status" value="{{ profile.city }}" {% if setup %}required{% endif %}>
+         maxlength="150" value="{{ profile.city }}" required
+         aria-describedby="{% if field_errors.city %}city-error {% endif %}city-status"
+         {% if field_errors.city %}aria-invalid="true"{% endif %}>
   <input id="city-code" name="city_code" type="hidden" value="{{ profile.city_code }}">
+  <p id="city-error" class="auth-field-error" aria-live="polite"{% if not field_errors.city %} hidden{% endif %}>{{ field_errors.city }}</p>
   <ul id="city-options" class="city-options" aria-label="Matching cities" hidden></ul>
   <p id="city-status" class="field-help" role="status" aria-live="polite"></p>
 </div>

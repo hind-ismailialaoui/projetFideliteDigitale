@@ -1,8 +1,11 @@
 function fieldError(input) {
   const { validity, value } = input;
 
-  if (validity.valueMissing || (input.name === 'siret' && input.required && !value.trim())) {
+  if (validity.valueMissing || (input.type === 'text' && input.required && !value.trim())) {
     return 'Please fill out this field.';
+  }
+  if (validity.customError) {
+    return input.validationMessage;
   }
   if (validity.typeMismatch && input.type === 'email') {
     return 'Please enter a valid email address.';
@@ -23,7 +26,7 @@ function fieldError(input) {
 }
 
 for (const form of document.querySelectorAll('form[data-auth-validation]')) {
-  const fields = [...form.querySelectorAll('.field input:not([readonly])')].map(input => {
+  const fields = [...form.querySelectorAll('.field input:not([readonly], [type="hidden"])')].map(input => {
     const feedbackId = `${input.id}-error`;
     let feedback = document.getElementById(feedbackId);
     if (!feedback) {
@@ -63,13 +66,16 @@ for (const form of document.querySelectorAll('form[data-auth-validation]')) {
     }
   });
 
-  form.addEventListener('input', event => {
+  function refreshVisibleErrors(event) {
     for (const field of fields) {
       const changed = field.input === event.target ||
         (event.target.name === 'password' && field.input.name === 'confirm_password');
       if (changed && !field.feedback.hidden) showError(field, fieldError(field.input));
     }
-  });
+  }
+
+  form.addEventListener('input', refreshVisibleErrors);
+  form.addEventListener('change', refreshVisibleErrors);
 
   form.noValidate = true;
 }

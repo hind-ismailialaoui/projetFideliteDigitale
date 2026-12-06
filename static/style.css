@@ -29,6 +29,7 @@
   --radius-small: 0.125rem;
   --radius-control: 0.25rem;
   --radius-panel: 0.3125rem;
+  --radius-pill: 999px;
   --page-gutter: clamp(1rem, 3.5vw, 2rem);
   --customer-content-width: 31rem;
 }
@@ -178,7 +179,7 @@ a {
   width: 100%; /* Largeur du bouton par rapport au formulaire. */
   height: 39px; /* HAUTEUR du bouton. */
   border: 0; /* Supprime le contour natif du bouton. */
-  border-radius: var(--radius-control); /* Coins carrés ; augmenter pour les arrondir. */
+  border-radius: var(--radius-pill);
   background: var(--black); /* Couleur de fond du bouton. */
   color: #ffffff; /* Couleur du texte du bouton. */
   font: inherit; /* Reprend la police du parent. */
@@ -277,7 +278,7 @@ a {
   height: 40px; /* Hauteur fixe de la zone cliquable. */
   padding: 0; /* Aucun espace supplémentaire autour de l'icône. */
   border: 0; /* Aucun contour au repos. */
-  border-radius: var(--radius-small); /* Arrondi du fond au survol. */
+  border-radius: var(--radius-pill);
   background: transparent; /* Fond invisible au repos. */
   color: var(--text); /* Couleur de l'icône de fermeture. */
   font-size: 24px; /* Taille du symbole de fermeture. */
@@ -385,7 +386,7 @@ a {
   width: 100%;
   padding: 14px 16px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-pill);
   background: white;
   color: var(--text);
   font: inherit;
@@ -499,7 +500,7 @@ a {
   min-height: 44px;
   padding: 0 12px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-small);
+  border-radius: var(--radius-pill);
   background: white;
   color: var(--text);
   font: inherit;
@@ -519,14 +520,14 @@ a {
   border-radius: var(--radius-panel);
   background: var(--card-background, #191919);
   color: var(--card-foreground, #fff);
+  text-align: center;
 }
 
 .wallet-card-header {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: start;
-  gap: 0.8rem;
-  padding: 1.05rem 1.1rem 0;
+  justify-items: center;
+  gap: 0.9rem;
+  padding: 1.25rem 1.1rem 0.65rem;
 }
 
 .wallet-card-brand {
@@ -539,9 +540,8 @@ a {
   display: block;
   max-width: min(100%, 8rem);
   max-height: 2rem;
-  margin-bottom: 0.45rem;
+  margin: 0 auto 0.45rem;
   object-fit: contain;
-  object-position: left center;
 }
 
 .wallet-card-logo[hidden] {
@@ -562,7 +562,6 @@ a {
 }
 
 .wallet-card-progress {
-  text-align: right;
   font-variant-numeric: tabular-nums;
 }
 
@@ -578,17 +577,21 @@ a {
 }
 
 .wallet-card-stamps {
+  --stamp-gap: 0.5rem;
   position: relative;
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 0.5rem;
-  margin: 0;
-  padding: 1rem 1.1rem;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--stamp-gap);
+  width: min(100% - 2.2rem, 14.5rem);
+  margin: 0 auto;
+  padding: 1rem 0;
   list-style: none;
 }
 
 .wallet-card-stamps li {
   display: grid;
+  flex: 0 0 calc((100% - 4 * var(--stamp-gap)) / 5);
   aspect-ratio: 1;
   place-items: center;
   border: 1px dashed color-mix(in srgb, currentColor 60%, transparent);
@@ -668,7 +671,7 @@ a {
   min-height: 44px;
   padding: 8px 18px;
   border: 0;
-  border-radius: var(--radius-small);
+  border-radius: var(--radius-pill);
   background: var(--black);
   color: white;
   font: inherit;
@@ -810,7 +813,7 @@ a {
   min-height: 2.75rem;
   padding: 0.55rem 0.85rem;
   border: 1px solid var(--border);
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-pill);
   background: transparent;
   color: var(--text);
   font: inherit;

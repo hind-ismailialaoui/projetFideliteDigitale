@@ -73,7 +73,7 @@
   justify-content: center;
   padding: 0.7rem 1.2rem;
   border: 1px solid transparent;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-pill);
   background: var(--site-action);
   color: white;
   font: inherit;
@@ -153,7 +153,6 @@
 .sogra-landing .site-header .site-button {
   min-height: 2.25rem;
   padding: 0.35rem 0.7rem;
-  border-radius: 999px;
   font-size: 0.84rem;
   font-weight: 500;
   white-space: nowrap;
@@ -228,7 +227,6 @@
 .site-hero-actions .site-button {
   min-width: 10rem;
   padding-inline: 1.5rem;
-  border-radius: 999px;
 }
 
 .site-steps {
@@ -490,7 +488,7 @@
   min-height: 7rem;
   padding: 0.9rem clamp(0.75rem, 3vw, 1.4rem);
   border: 0;
-  border-radius: var(--radius-panel);
+  border-radius: var(--radius-pill);
   background: var(--site-ink);
   color: var(--site-white);
   font: inherit;
@@ -577,9 +575,9 @@
   gap: 0.75rem;
   min-width: 0;
   min-height: 5.2rem;
-  padding: 0.8rem clamp(0.9rem, 2.6vw, 1.4rem);
+  padding: 0.8rem clamp(1.25rem, 3vw, 1.5rem);
   border: 1px solid var(--site-line);
-  border-radius: var(--radius-panel);
+  border-radius: var(--radius-pill);
   color: var(--site-ink);
   text-decoration: none;
 }
@@ -685,7 +683,7 @@
   align-items: stretch;
   overflow: hidden;
   border: 1px solid var(--site-line);
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-pill);
   background: var(--site-paper);
 }
 
@@ -751,25 +749,30 @@
   font-size: 1.25rem;
 }
 
-.pro-wallet-stage .wallet-card {
-  width: min(100%, 22rem);
-  margin: 1.25rem auto 0;
+.pro-card-design-page {
+  --site-content-width: 72rem;
 }
 
 .pro-design-editor .pro-editor-grid {
-  grid-template-columns: minmax(17rem, 0.7fr) minmax(0, 1.4fr);
+  grid-template-columns: minmax(17rem, 19rem) minmax(0, 1fr);
 }
 
 .pro-card-previews {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 1rem;
-  margin-top: 1.15rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  justify-items: center;
+  gap: 1.5rem 1rem;
+  margin-top: 1.5rem;
+}
+
+.pro-card-previews > section {
+  width: min(100%, 22rem);
 }
 
 .pro-card-previews h3 {
-  margin: 0 0 0.5rem;
+  margin: 0 0 0.65rem;
   font-size: 0.95rem;
+  text-align: center;
 }
 
 .pro-card-previews h3 small {
@@ -777,25 +780,107 @@
   font-weight: 400;
 }
 
-.pro-card-previews .wallet-card {
-  width: 100%;
-  margin: 0;
-}
-
 .pro-card-previews .loyalty-member-qr {
   padding-inline: 0.65rem;
   background: var(--site-white);
 }
 
+.wallet-card-native-preview {
+  border-radius: 0.85rem;
+  font-family: system-ui, sans-serif;
+  text-align: left;
+}
+
+.wallet-card-native-preview .wallet-card-header {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  justify-items: stretch;
+  gap: 0.75rem;
+  min-height: 3.75rem;
+  padding: 0.6rem 1rem;
+}
+
+.wallet-card-native-preview .wallet-card-brand {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 1rem;
+}
+
+.wallet-card-native-preview .wallet-card-logo {
+  flex: none;
+  max-width: min(45%, 8rem);
+  max-height: 1.8rem;
+  margin: 0;
+}
+
+.wallet-card-native-preview [data-wallet-name] {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wallet-card-native-preview .wallet-card-progress {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.wallet-card-native-preview .wallet-card-progress span,
+.wallet-card-native-preview .wallet-card-reward span {
+  margin-bottom: 0.1rem;
+}
+
+.wallet-card-native-preview .wallet-card-reward {
+  padding: 0.75rem 1rem 0;
+  border-top: 0;
+}
+
 .wallet-preview-qr {
   display: block;
-  margin: 0.2rem auto 1rem;
-  border-radius: var(--radius-small);
+  width: clamp(5.5rem, 34%, 7.5rem);
+  height: auto;
+  margin: 1.25rem auto 1rem;
+  border-radius: 0.3rem;
   background: white;
 }
 
+.wallet-card-native-preview .wallet-card-visual {
+  display: grid;
+  align-items: center;
+  container-type: inline-size;
+  aspect-ratio: 375 / 144;
+}
+
+/* Match the proportions of the strip in wallet_pass.draw_stamp_strip. */
 .wallet-card-native-preview .wallet-card-stamps {
-  gap: 0.3rem;
+  --stamp-size: 9.87cqw;
+  gap: 1.87cqw calc(15.2cqw - var(--stamp-size));
+  width: 75cqw;
+  padding: 0;
+}
+
+.wallet-card-native-preview .wallet-card-stamps:has(> :nth-child(16)) {
+  --stamp-size: 7.2cqw;
+}
+
+.wallet-card-native-preview .wallet-card-stamps li {
+  flex-basis: var(--stamp-size);
+  border: 1px solid #888;
+  border-radius: 2.13cqw;
+  background: var(--card-background, #191919);
+}
+
+.wallet-card-native-preview .wallet-card-stamps li:last-child:not(.stamped) {
+  border-width: 2px;
+}
+
+.wallet-card-native-preview .wallet-card-stamps .stamped {
+  border: 0;
+  background: var(--card-stamp-background, #fff);
+}
+
+.wallet-card-native-preview .wallet-card-stamps .stamped::after {
+  transform: none;
 }
 
 .pro-card-design {
@@ -833,6 +918,21 @@
   font-size: 0.875rem;
 }
 
+.pro-artwork-field input::file-selector-button {
+  margin-inline-end: 0.375rem;
+  padding: 0.35rem 0.5rem;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: #efefef;
+  color: var(--site-ink);
+  font: inherit;
+  cursor: pointer;
+}
+
+.pro-artwork-field input::file-selector-button:hover {
+  background: #e6e6e6;
+}
+
 .pro-artwork-field .pro-remove-artwork {
   display: flex;
   align-items: center;
@@ -849,11 +949,10 @@
 }
 
 .pro-preview-heading {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
+  display: grid;
+  justify-items: center;
   gap: 0.75rem;
+  text-align: center;
 }
 
 .pro-preview-heading select {
@@ -950,7 +1049,7 @@
   min-height: 2.75rem;
   padding-inline: 0.7rem;
   border: 1px solid var(--insights-line);
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-pill);
   background: white;
   cursor: pointer;
   list-style: none;
@@ -1243,6 +1342,7 @@
 
 .pro-wallet-test {
   margin-top: 1.25rem;
+  text-align: center;
 }
 
 .pro-wallet-test p {
@@ -1377,12 +1477,15 @@
   font-size: 0.8125rem;
 }
 
-.sogra-access .auth-card .field input[aria-invalid="true"] {
+.sogra-access .auth-card .field input[aria-invalid="true"],
+.settings-form .field input[aria-invalid="true"] {
   border-color: #b42330;
 }
 
-.sogra-access .auth-card .field input[aria-invalid="true"]:focus {
+.sogra-access .auth-card .field input[aria-invalid="true"]:focus,
+.settings-form .field input[aria-invalid="true"]:focus {
   box-shadow: 0 0 0 2px #b4233026;
+  outline-color: #b42330;
 }
 
 .auth-field-error {
@@ -1514,10 +1617,6 @@
 }
 
 @media (max-width: 540px) {
-  .pro-card-previews {
-    grid-template-columns: 1fr;
-  }
-
   .pro-insights-metrics {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -1645,14 +1744,6 @@
   font-size: 1rem;
 }
 
-.settings-form .field input[aria-invalid="true"] {
-  border-color: #b42330;
-}
-
-.settings-form .field input[aria-invalid="true"]:focus {
-  outline-color: #b42330;
-}
-
 .settings-form .field-help,
 .settings-panel .field-help {
   margin: 0.4rem 0 0;
@@ -1752,7 +1843,7 @@
   width: 2.35rem;
   padding: 0;
   border: 0;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-pill);
   background: transparent;
   color: #535353;
   cursor: pointer;

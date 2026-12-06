@@ -806,23 +806,22 @@ def account():
         "email": verified_email(user),
     }
     error, status = None, 200
+    field_errors = {}
     if request.method == "POST" and (setup or request.form.get("action") not in {"google", "password"}):
         for field in ("display_name", "city", "city_code"):
             profile[field] = request.form.get(field, "").strip()
         try:
             name = " ".join(profile["display_name"].split())
-            if setup and not name:
-                raise ValueError("Enter the name you’d like us to use.")
+            if not name:
+                raise FieldValidationError("display_name", "Enter the name you’d like us to use.")
             if len(name) > 40 or any(unicodedata.category(c).startswith("C") for c in name):
-                raise ValueError("Enter a display name of up to 40 characters.")
+                raise FieldValidationError("display_name", "Enter a display name of up to 40 characters.")
             code = profile["city_code"]
-            if setup or code or profile["city"]:
-                if not re.fullmatch(r"[0-9A-Z]{5}", code):
-                    raise ValueError("Select a city from the list.")
-                city = french_cities().get(code)
-                if not city:
-                    raise ValueError("Select a city from the list.")
-                profile["city"] = city["nom"]
+            city = french_cities().get(code) if re.fullmatch(r"[0-9A-Z]{5}", code) else None
+            if not city:
+                profile["city_code"] = ""
+                raise FieldValidationError("city", "Select a city from the list.")
+            profile["city"] = city["nom"]
             changes = {
                 "display_name": name, "city": profile["city"], "city_code": code,
                 "customer_profile_completed": True,
@@ -832,6 +831,9 @@ def account():
                 flash("Profile saved.", "success")
                 return redirect(url_for("customer_settings"), code=303)
             return redirect(url_for("home"), code=303)
+        except FieldValidationError as exc:
+            field_errors[exc.field] = str(exc)
+            status = 400
         except ValueError as exc:
             error, status = str(exc), 400
         except RuntimeError as exc:
@@ -839,8 +841,9 @@ def account():
         except Exception:
             error, status = "Unable to save your account. Please try again.", 502
     if setup:
-        return render_template("account.html", profile=profile, setup=True, error=error), status
-    return render_settings(user, profile=profile, email=profile["email"], error=error, status=status)
+        return render_template("account.html", profile=profile, error=error, field_errors=field_errors), status
+    return render_settings(user, profile=profile, email=profile["email"], error=error,
+                           field_errors=field_errors, status=status)
 
 
 @app.get("/preview/account")
@@ -919,7 +922,7 @@ def google_authorize_url(verifier, *, login_hint=None):
     return f"{url}/auth/v1/authorize?{urlencode(query)}"
 
 
-class PasswordFieldError(ValueError):
+class FieldValidationError(ValueError):
     def __init__(self, field, message):
         super().__init__(message)
         self.field = field
@@ -928,9 +931,9 @@ class PasswordFieldError(ValueError):
 def new_password():
     password = request.form.get("password", "")
     if len(password) < 8 or len(password.encode("utf-8")) > 72:
-        raise PasswordFieldError("password", "Use a password of at least 8 characters and at most 72 bytes.")
+        raise FieldValidationError("password", "Use a password of at least 8 characters and at most 72 bytes.")
     if password != request.form.get("confirm_password"):
-        raise PasswordFieldError("confirm_password", "The passwords don’t match.")
+        raise FieldValidationError("confirm_password", "The passwords don’t match.")
     return password
 
 
@@ -962,19 +965,19 @@ def update_settings_password(user, *, has_password):
     data = {"password": password}
     if has_password:
         if not current:
-            raise PasswordFieldError("current_password", "Enter your current password.")
+            raise FieldValidationError("current_password", "Enter your current password.")
         if len(current.encode("utf-8")) > 72:
-            raise PasswordFieldError("current_password", "Check your current password.")
+            raise FieldValidationError("current_password", "Check your current password.")
         if login_rate_limited(verified_email(user)):
-            raise PasswordFieldError("current_password", "Too many attempts. Try again in 10 minutes.")
+            raise FieldValidationError("current_password", "Too many attempts. Try again in 10 minutes.")
         try:
             proof = auth_client().sign_in_with_password({"email": verified_email(user), "password": current})
         except AuthApiError as error:
             if error.code == "invalid_credentials":
-                raise PasswordFieldError("current_password", "Your current password is incorrect.") from None
+                raise FieldValidationError("current_password", "Your current password is incorrect.") from None
             raise
         if not proof.session or not proof.user or proof.user.id != user.id:
-            raise PasswordFieldError("current_password", "Your current password is incorrect.")
+            raise FieldValidationError("current_password", "Your current password is incorrect.")
         data["current_password"] = current
     url, key = auth_settings()
     try:
@@ -1024,7 +1027,7 @@ def render_settings(user, *, pro=False, status=200, **page):
                 update_settings_password(user, has_password=has_password)
                 flash("Password changed." if has_password else "Password created.", "success")
                 return redirect(back, code=303)
-            except PasswordFieldError as error:
+            except FieldValidationError as error:
                 page.update(password_field=error.field, password_error=str(error))
                 status = 400
             except httpx.HTTPStatusError as error:

@@ -1,6 +1,11 @@
 # SOGRA
 
-Flask pages for a digital loyalty card with Google and email/password sign-in.
+SOGRA is a Flask app for digital loyalty cards. Customers collect stamps and
+rewards from shop QR codes. Merchants configure their program, scan cards and
+view activity in SOGRA Pro.
+
+Start with [AGENTS.md](AGENTS.md) for the product decisions, visual direction
+and code map. The live site is [sogra.alwaysdata.net](https://sogra.alwaysdata.net/).
 
 ## Local setup
 
@@ -27,32 +32,37 @@ works for testing with project team email addresses and is limited to two
 messages per hour per project. To send signup confirmations and password resets
 to customers outside the team, configure an SMTP provider in Supabase.
 
-## alwaysdata test deployment
+## alwaysdata deployment
 
-1. Upload the application to a directory such as `$HOME/sogra` via SSH or SFTP.
-2. In that directory, create a Python virtual environment with
-   `python -m venv .venv` and install the dependencies with
-   `.venv/bin/python -m pip install -r requirements.txt`.
-3. In alwaysdata **Web → Sites**, configure the test address as a
-   [Python WSGI site](https://help.alwaysdata.com/fr/docs/hebergement-web/langages/python/configuration/).
-   Set the application file to `wsgi.py` in the uploaded directory, the working
-   directory to that directory, and the virtual environment to its `.venv`.
-   Select the same Python version used to create the virtual environment.
-4. On the host, set `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` and a new stable
-   `FLASK_SECRET_KEY`. Enable HTTPS, set `SESSION_COOKIE_SECURE=true`, and set
-   `AUTH_CALLBACK_URL=https://<account>.alwaysdata.net/auth/confirm`. Add the
-   same callback URL to the Supabase redirect list.
-5. Set `LOYALTY_DB` and `EMAIL_VERIFICATION_DB` to file paths in a private,
-   persistent directory outside the uploaded application, such as `$HOME/sogra-data`.
-   By default the session database, `auth_sessions.sqlite3`, uses that same
-   directory. Use `AUTH_SESSION_DB` to select another private, persistent path.
+The host is `ssh-sogra.alwaysdata.net`. The app lives in `/home/sogra/sogra`,
+with private SQLite databases under `/home/sogra/sogra-data`. In **Web → Sites**,
+the Python 3.13 WSGI site uses `/home/sogra/sogra/wsgi.py` as its entry point,
+`/home/sogra/sogra` as its working directory and `.venv` as its virtual
+environment. See the [alwaysdata Python WSGI guide](https://help.alwaysdata.com/fr/docs/hebergement-web/langages/python/configuration/).
+
+1. Prepare and test the release from Git. Push the commit to GitHub to save it there.
+2. Transfer the application files from that commit to alwaysdata over SSH or
+   SFTP. Test with the server virtual environment and temporary databases
+   before replacing live files. Back up the files being replaced.
+3. Keep the existing private `.env`, the stable `FLASK_SECRET_KEY`, the virtual
+   environment and the data directory in place. The live callback is
+   `https://sogra.alwaysdata.net/auth/confirm` and secure cookies are enabled.
+   The environment controls `LOYALTY_DB`, `EMAIL_VERIFICATION_DB` and the optional
+   `AUTH_SESSION_DB`. The session database defaults to `auth_sessions.sqlite3`
+   beside the email verification database.
+4. Restart the site in **Web → Sites → Redémarrer**, then verify the affected
+   pages on the public URL. See the [alwaysdata restart guide](https://help.alwaysdata.com/fr/docs/hebergement-web/sites/redemarrer-un-site/).
 
 ## Authentication
 
-- The public site links to **Log in**, **Register** and **SOGRA Pro**.
+- The public site links to customer **Log in** and **Register**, Pro sign-in
+  through **Log in to SOGRA Pro**, and direct SIRET registration through
+  **Register for SOGRA Pro**.
 - Customers can sign up and log in with Google or use their email address and
   password. **Register** asks them to confirm the password and email address.
-  **Forgot password?** sends a password reset link.
+  **Forgot password?** sends a password reset link. An active customer session
+  goes straight to the account from **Log in**. **Register** still opens the form
+  to create another account with a different address.
 - Open signup and password reset links in the browser used to request them.
   The `/auth/confirm` callback uses PKCE for Google, signup confirmations and
   password resets. Reset links open a dedicated password form before login.
@@ -66,20 +76,24 @@ to customers outside the team, configure an SMTP provider in Supabase.
   returns a retryable error and preserves the session.
 - On the first visit to Home, customers choose a preferred name and their
   city of residence. City options come from the official French communes API.
-  The profile stays editable from Settings, alongside the verified sign-in email.
+  Both fields remain required when saving changes from Settings, where SOGRA
+  also displays the verified sign-in email. Validation errors appear under the
+  corresponding field in both screens.
 - Email requests are rate-limited per address and source IP. The app stores the
   hashed rate-limit buckets in `instance/email_verification.sqlite3`, configurable
   with `EMAIL_VERIFICATION_DB`. Use persistent private storage for that file.
 - The previous SMS test accounts require a separate email signup. The old
   recovery scripts and their database records are retained for maintenance.
 
-The **Settings** page is available from both dashboards. **Link Google account**
+The **Settings** page is available from both dashboards. It is the only screen
+with **Log out**. Customers can use it after completing their profile, and
+merchants can use it after registering their business. **Link Google account**
 uses Supabase's automatic linking with the account's verified sign-in email.
-Run `sql/settings_password_status.sql` once in the project's SQL Editor to enable
-the password form. That function only returns a boolean for the authenticated
-caller. Enable **Require current password when changing password** in the
-Supabase Auth settings so Supabase also enforces the requirement when users
-submit changes concurrently.
+The live Supabase project has the password-status function and requires the
+current password when changing a password. For a new Supabase project, run
+[`sql/settings_password_status.sql`](sql/settings_password_status.sql) once in
+the SQL Editor and enable **Require current password when updating** in the Email
+provider settings. The function only reports whether the caller has a password.
 
 ## Loyalty cards
 
@@ -119,10 +133,15 @@ their email and password. Under **My card**, the merchant can
 edit the suggested card title, choose 1–20 stamp spaces and add an optional reward.
 Merchants can set the card and stamp colors and upload a logo and banner.
 The Web and Apple Wallet previews update together as they edit and let them
-check empty, partially stamped and completed cards. SOGRA stores images as PNGs
-and applies the saved design to existing customer cards. Creating the card generates the
-shop QR, available as a PNG. Saving settings later keeps the enrollment QR and
-customer card identifiers. Cards start with zero stamps.
+check empty, partially stamped and completed cards. The editor displays
+centered cards side by side when space allows and stacks them on narrow screens.
+The Apple Wallet preview follows the store card layout with the shop's logo
+and name on the left, the stamp count on the right, and a centered stamp strip
+and sample QR.
+SOGRA stores images as PNGs and applies the saved design to existing customer
+cards. Creating the card generates the shop QR, available as a PNG. Saving
+settings later keeps the enrollment QR and customer card identifiers. Cards
+start with zero stamps.
 
 **Settings** on the Pro dashboard shows the registered business details and
 lets the merchant request a new sign-in email. Follow the confirmation links
@@ -134,8 +153,9 @@ shown on the customer's card. Each scan adds one stamp to a card in that
 merchant's program. Repeating the same request counts once, and the card
 stops accepting stamps when it reaches the target. Scan the reward QR from
 the same button when handing over the reward. **Insights** on the Pro dashboard
-shows each recorded redemption and totals by reward for a selected week or
-month, using Paris time. Repeating a reward scan shows the existing record.
+shows stamp activity, recorded redemptions and totals by reward for the last
+7, 30 or 90 days, using Paris time. It compares with the preceding period
+when there is recorded activity. Repeating a reward scan shows the existing record.
 
 The earned reward is saved in `loyalty_rewards`. The time recorded in
 `loyalty_cards.archived_at` marks its redemption. Previously completed test
@@ -158,6 +178,10 @@ shows a demo QR that works in `/preview/home`.
 
 ### Native Apple Wallet
 
+The web loyalty flow is available as-is. Apple Wallet pass downloads are
+available when the signing certificates are configured. Pass updates require
+a fresh download. Google Wallet is planned.
+
 1. In Apple Developer, [register a Pass Type ID and issue its signing certificate](https://developer.apple.com/help/account/capabilities/create-wallet-identifiers-and-certificates/).
    Use a [certificate signing request from Keychain Access](https://developer.apple.com/help/account/certificates/create-a-certificate-signing-request/).
 2. Import the downloaded `.cer` on the Mac that created the request. In Keychain
@@ -172,11 +196,19 @@ Save a card in Pro and use **Test in Apple Wallet** to get a signed `.pkpass`
 with a test serial number. Open the pass on your iPhone, or download it on your
 Mac and transfer the file to your iPhone. The native Wallet UI renders the pass.
 Customers can use **Add to Apple Wallet** on their own SOGRA card. SOGRA signs a
-pass for each membership, using the latest saved settings on download.
+pass for each membership, using the colors, logo and banner saved by the merchant.
 
 ## Verification
 
-In Flask debug mode, `/preview/home`, `/preview/account` and `/preview/pro`
-show the demo screens without signing in. Outside debug mode they return 404.
+Flask debug mode offers a few screens with sample data. Outside debug mode
+these routes return 404.
+
+| Route | Preview |
+| --- | --- |
+| `/preview/home` | Customer cards and scanner |
+| `/preview/account` | Customer Settings |
+| `/preview/account?pro=1` | Pro Settings |
+| `/preview/pro` | Pro card editor and demo QR |
+| `/preview/pro?setup=1` | Pro setup |
 
 Run `python3 -m unittest discover -s tests -v`. The tests mock email delivery.

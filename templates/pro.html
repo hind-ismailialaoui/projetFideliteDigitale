@@ -11,8 +11,7 @@
   <script type="module" src="{{ url_for('static', filename='pro-card.js') }}"></script>
   {% endif %}
 </head>
-<body class="sogra-site sogra-pro">
-  {% set show_pro_logout = not preview and (not ready or not program) %}
+<body class="sogra-site sogra-pro{% if ready or (preview and program) %} pro-card-design-page{% endif %}">
   {% include '_pro_header.html' %}
 
   {% if ready or (preview and program) %}
@@ -102,16 +101,21 @@
           </select>
         </div>
         <div class="pro-card-previews">
-          <div>
-            <h3>Web card</h3>
+          <section aria-labelledby="web-card-preview-title">
+            <h3 id="web-card-preview-title">Web card</h3>
             {% set wallet_card = settings %}
             {% include '_wallet_card.html' %}
-          </div>
-          <div>
-            <h3>Apple Wallet <small>Preview</small></h3>
+            <figure class="loyalty-member-qr">
+              <img src="{{ url_for('static', filename='brand/preview-qr.png') }}"
+                   width="148" height="148" alt="Example QR code">
+              <figcaption data-web-preview-caption>Show this code to staff to collect a stamp.</figcaption>
+            </figure>
+          </section>
+          <section aria-labelledby="apple-wallet-preview-title">
+            <h3 id="apple-wallet-preview-title">Apple Wallet <small>Preview</small></h3>
             {% set wallet_preview = true %}
             {% include '_wallet_card.html' %}
-          </div>
+          </section>
         </div>
         {% if wallet_ready and not preview %}
         <div class="pro-wallet-test">

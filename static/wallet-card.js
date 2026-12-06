@@ -37,7 +37,7 @@ export function updateWalletCard(card, name, goal, reward, stamps = 0, stampSeed
   for (const kind of ['logo', 'banner']) {
     const image = card.querySelector(`[data-wallet-${kind}]`);
     if (!image) continue;
-    const source = appearance[kind];
+    const source = appearance[kind] || image.dataset.walletFallback;
     if (source && image.getAttribute('src') !== source) image.src = source;
     if (!source) image.removeAttribute('src');
     image.hidden = !source;

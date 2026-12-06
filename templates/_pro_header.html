@@ -7,11 +7,6 @@
     {% if show_pro_settings %}
     {% set settings_href = url_for('preview_account', pro=1) if preview else url_for('pro_settings') %}
     {% include '_settings_link.html' %}
-    {% elif show_pro_logout %}
-    <form method="post" action="{{ url_for('pro_logout') }}">
-      <input type="hidden" name="csrf_token" value="{{ session.csrf_token }}">
-      <button class="settings-nav" type="submit">Log out</button>
-    </form>
     {% endif %}
   </div>
 </header>

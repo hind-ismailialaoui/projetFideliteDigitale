@@ -8,21 +8,18 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='site.css') }}">
   <script src="{{ url_for('static', filename='register.js') }}" defer></script>
+  <script type="module" src="{{ url_for('static', filename='auth-validation.js') }}"></script>
 </head>
 <body class="sogra-access">
   <main class="auth-page">
     <section class="auth-shell">
       <img class="brand-logo" src="{{ url_for('static', filename='brand/sogra-nom.png') }}" alt="SOGRA" width="432" height="120">
       <h1>Set up your profile</h1>
-      <form class="auth-card" action="{{ url_for('account') }}" method="POST">
+      <form class="auth-card" action="{{ url_for('account') }}" method="POST" data-auth-validation>
         <input type="hidden" name="csrf_token" value="{{ session.csrf_token }}">
-        {% if error %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
+        {% if error %}<p class="auth-field-error" role="alert">{{ error }}</p>{% endif %}
         {% include '_customer_profile_fields.html' %}
         <button type="submit">Continue to my cards</button>
-      </form>
-      <form class="switch-page" method="post" action="{{ url_for('logout') }}">
-        <input type="hidden" name="csrf_token" value="{{ session.csrf_token }}">
-        <button class="settings-button settings-danger" type="submit">Log out</button>
       </form>
     </section>
   </main>

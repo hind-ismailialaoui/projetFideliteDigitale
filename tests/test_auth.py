@@ -212,6 +212,10 @@ class AuthTests(unittest.TestCase):
                 self.assertEqual(self.post('/pro/register', action='google', siret=details['siret']).status_code, 303)
             self.assertEqual(self.client.get('/auth/confirm?code=google').location, '/pro')
             self.assertEqual(loyalty.merchant_profile(self.database, self.user.id)['siret'], details['siret'])
+            card_setup = self.client.get('/pro')
+            self.assertIn(b'Create your loyalty card', card_setup.data)
+            self.assertNotIn(b'Log out', card_setup.data)
+            self.assertIn(b'action="/pro/logout"', self.client.get('/pro/settings').data)
             self.post('/pro/logout')
             with patch('app.business_registry.verify_siret', return_value={**details, 'siret': '98765432109876'}):
                 self.assertEqual(self.post('/pro/register', action='google', siret='98765432109876').status_code, 303)
@@ -357,8 +361,11 @@ class AuthTests(unittest.TestCase):
         self.assertIn(b'Preferred name', setup.data)
         self.assertIn(b'City of residence', setup.data)
         self.assertNotIn(b'Sign-in email', setup.data)
+        self.assertNotIn(b'Log out', setup.data)
         self.assertEqual(self.post('/loyalty/scan', qr=qr).status_code, 403)
-        self.assertEqual(self.post('/account', city_code='69123').status_code, 400)
+        invalid_setup = self.post('/account', city_code='69123')
+        self.assertEqual(invalid_setup.status_code, 400)
+        self.assertIn(b'aria-invalid="true" aria-describedby="display-name-error"', invalid_setup.data)
         self.assertEqual(self.post('/account', display_name='Alex', city='Lyon').status_code, 400)
         self.update_metadata.assert_not_called()
         lyon = {'code': '69123', 'nom': 'Lyon', 'codesPostaux': ['69001']}
@@ -368,6 +375,7 @@ class AuthTests(unittest.TestCase):
                     'customer_profile_completed': True}
         self.update_metadata.assert_called_once_with('access', expected)
         self.user.user_metadata = expected
+        self.assertIn(b'action="/logout"', self.client.get('/settings').data)
         self.assertEqual(self.post('/logout').location, '/login')
         self.post('/login', email=self.EMAIL)
         self.assertEqual(self.client.get('/auth/confirm?code=login-code').location, '/home')
@@ -492,24 +500,41 @@ class AuthTests(unittest.TestCase):
         self.assertEqual(self.post('/register', client=app.test_client(), email=self.EMAIL.upper()).status_code, 429)
         self.assertEqual(self.send.call_count, 5)
 
-    def test_account_keeps_name_and_city_optional_and_sign_in_email_readonly(self):
+    def test_customer_settings_requires_name_and_city_and_keeps_sign_in_email_readonly(self):
         self.assertEqual(self.client.get('/account').location, '/login')
-        self.user.user_metadata = {'customer_profile_completed': True}
+        self.user.user_metadata = {
+            'display_name': 'Alex', 'city': 'Paris', 'city_code': '75056',
+            'customer_profile_completed': True,
+        }
         self.post('/login', email=self.EMAIL)
         self.client.get('/auth/confirm?code=auth-code')
-        page = self.client.get('/account')
-        self.assertIn(b'Sign-in email', page.data)
-        self.assertIn(self.EMAIL.encode(), page.data)
-        self.assertEqual(self.post('/account', email='other@example.org').location, '/home')
-        self.update_metadata.assert_called_once_with('access', {
-            'display_name': '', 'city': '', 'city_code': '', 'customer_profile_completed': True,
-        })
+        page = self.client.get('/settings').get_data(as_text=True)
+        self.assertIn('Sign-in email', page)
+        self.assertIn(self.EMAIL, page)
+        self.assertRegex(page, r'<input\b[^>]*name="display_name"[^>]*value="Alex" required')
+        self.assertRegex(page, r'<input\b[^>]*name="city"[^>]*value="Paris" required')
+        self.assertNotIn('(optional)', page)
+        missing_name = self.post('/settings', display_name='   ', city='Paris', city_code='75056')
+        self.assertEqual(missing_name.status_code, 400)
+        self.assertIn(b'aria-invalid="true" aria-describedby="display-name-error"', missing_name.data)
+        self.assertIn(b'id="display-name-error" class="auth-field-error" aria-live="polite">Enter the name',
+                      missing_name.data)
+        missing_city = self.post('/settings', display_name='Alex')
+        self.assertEqual(missing_city.status_code, 400)
+        self.assertIn(b'aria-describedby="city-error city-status"', missing_city.data)
+        self.assertIn(b'id="city-error" class="auth-field-error" aria-live="polite">Select a city from the list.',
+                      missing_city.data)
         lyon = {'code': '69123', 'nom': 'Lyon', 'codesPostaux': ['69001']}
         with patch('app.french_cities', return_value={'69123': lyon}):
             self.assertEqual(self.client.get('/api/cities?q=69001').json[0]['label'], 'Lyon (69001)')
-            self.assertEqual(self.post('/account', display_name=' Alex ', city='Wrong city', city_code='69123').location, '/home')
-        self.update_metadata.assert_called_with('access', {
-            'display_name': 'Alex', 'city': 'Lyon', 'city_code': '69123', 'customer_profile_completed': True,
+            invalid_city = self.post('/settings', display_name='Alex', city='Lyon', city_code='00000')
+            self.assertEqual(invalid_city.status_code, 400)
+            self.update_metadata.assert_not_called()
+            saved = self.post('/settings', display_name=' Camille ', city='Lyon (69001)', city_code='69123',
+                              email='other@example.org')
+            self.assertEqual(saved.location, '/settings')
+        self.update_metadata.assert_called_once_with('access', {
+            'display_name': 'Camille', 'city': 'Lyon', 'city_code': '69123', 'customer_profile_completed': True,
         })
 
     @patch('app.password_status', return_value=True)
