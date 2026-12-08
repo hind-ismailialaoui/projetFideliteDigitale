@@ -463,10 +463,14 @@ def card_appearance(program):
     }
     for kind in card_design.ARTWORK_SIZES:
         version = program.get(f"{kind}_version")
-        appearance[kind] = url_for(
-            "loyalty_artwork", code=program.get("program_code") or program["code"],
-            kind=kind, version=version,
-        ) if version else ""
+        if not version:
+            appearance[kind] = ""
+        elif program.get("archived_at"):
+            appearance[kind] = url_for("loyalty_archived_artwork", card_id=UUID(hex=program["id"]),
+                                       kind=kind, version=version)
+        else:
+            appearance[kind] = url_for("loyalty_artwork", code=program.get("program_code") or program["code"],
+                                       kind=kind, version=version)
     return appearance
 
 
@@ -523,6 +527,21 @@ def loyalty_card(card_id):
         if next_card:
             card["next_card"] = with_card_urls(next_card)
     return jsonify(with_card_urls(card)), {"Cache-Control": "private, no-store"}
+
+
+@app.get("/loyalty/cards/<uuid:card_id>/artwork/<kind>/<version>.png")
+def loyalty_archived_artwork(card_id, kind, version):
+    if kind not in card_design.ARTWORK_SIZES or not re.fullmatch(r"[a-f0-9]{20}", version):
+        abort(404)
+    user = authenticated_user()
+    if not user:
+        abort(404)
+    image = loyalty.archived_card_artwork(app.config["LOYALTY_DB"], user.id, card_id.hex, kind, version)
+    if image is None:
+        abort(404)
+    response = send_file(BytesIO(image), mimetype="image/png")
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
 
 
 @app.get("/loyalty/cards/<uuid:card_id>/qr.png")
@@ -760,6 +779,17 @@ def preview_home():
     if not app.debug:
         abort(404)
     cards = [loyalty.DEMO_CARD] if session.get("loyalty_preview_added") else []
+    if request.args.get("stack") == "1":
+        sample_qr = url_for("static", filename="brand/preview-qr.png")
+        for slug, name, background, stamps, goal, reward in (
+            ("maison", "Maison Canelle", "#e8cdb8", 7, 10, "A free pastry"),
+            ("epicerie", "Épicerie du Canal", "#e5e9d8", 3, 8, "€5 off your next visit"),
+            ("studio", "Studio Tilleul", "#2c3b35", 1, 6, "A free class"),
+            ("cafe", "Café des Fleurs", "#302522", 5, 10, "A free coffee"),
+        ):
+            card = {**loyalty.DEMO_CARD, "id": f"demo-{slug}", "name": name, "background": background,
+                    "stamps": stamps, "stamp_goal": goal, "reward": reward, "qr_url": sample_qr}
+            cards.append({**card, "appearance": card_appearance(card)})
     return render_template("home.html", display_name="Alex", preview=True, cards=cards)
 
 

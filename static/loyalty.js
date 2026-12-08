@@ -3,6 +3,7 @@ import { updateWalletCard } from './wallet-card.js';
 
 const dialog = document.querySelector('#loyalty-dialog');
 const title = document.querySelector('#loyalty-dialog-title');
+const dialogContent = dialog.querySelector('.loyalty-dialog-content');
 const confirmation = document.querySelector('#loyalty-confirmation');
 const walletCard = confirmation.querySelector('[data-wallet-card]');
 const memberQr = confirmation.querySelector('.loyalty-member-qr');
@@ -15,11 +16,13 @@ const newCycle = confirmation.querySelector('.loyalty-new-cycle');
 const wallet = document.querySelector('#loyalty-wallet-link');
 const walletActions = document.querySelector('#loyalty-wallet-actions');
 const list = document.querySelector('#loyalty-list');
+const order = document.querySelector('#loyalty-order');
 const archive = document.querySelector('#loyalty-archive');
 const archiveList = document.querySelector('#loyalty-archive-list');
 const empty = document.querySelector('#loyalty-empty');
 const rowTemplate = document.querySelector('#loyalty-card-row-template');
 const cards = new Map(Array.from(document.querySelectorAll('[data-card-id]'), row => [row.dataset.cardId, row]));
+const compareNames = new Intl.Collator('fr', { sensitivity: 'base', numeric: true }).compare;
 let selectedCard;
 let refreshTimer;
 let nextCard;
@@ -37,6 +40,7 @@ function stopRefreshing() {
 function displayDetails(card) {
   const archived = Boolean(card.archived_at);
   const rewardReady = Boolean(card.reward_qr_url);
+  confirmation.toggleAttribute('data-archived', archived);
   rewardSummary.hidden = !archived && !rewardReady;
   if (archived || rewardReady) {
     const heading = archived ? 'Reward collected' : 'Congratulations!';
@@ -102,7 +106,8 @@ function showCard(card, heading) {
   title.textContent = heading;
   displayDetails(card);
   if (!dialog.open) dialog.showModal();
-  title.focus();
+  title.focus({ preventScroll: true });
+  dialogContent.scrollTop = 0;
   stopRefreshing();
   if (card.details_url) {
     selectedCard = card;
@@ -110,19 +115,46 @@ function showCard(card, heading) {
   }
 }
 
+function sortActiveCards() {
+  const items = [...list.children];
+  items.sort((first, second) => compareNames(first.querySelector('.loyalty-card-name').textContent,
+    second.querySelector('.loyalty-card-name').textContent));
+  items.forEach((item, index) => {
+    if (item !== list.children[index]) list.insertBefore(item, list.children[index]);
+  });
+}
+
+function updateThumbnail(row, name, appearance) {
+  const thumbnail = row.querySelector('.loyalty-card-thumbnail');
+  const initial = thumbnail.querySelector('.loyalty-card-initial');
+  const image = thumbnail.querySelector('img');
+  const source = appearance.logo || appearance.banner;
+  thumbnail.style.setProperty('--card-background', appearance.background || '');
+  thumbnail.style.setProperty('--card-foreground', appearance.foreground || '');
+  initial.textContent = [...name][0]?.toLocaleUpperCase('fr') || '';
+  if (source && image.getAttribute('src') !== source) image.src = source;
+  if (!source) image.removeAttribute('src');
+  const showImage = Boolean(source) && (!image.complete || image.naturalWidth > 0);
+  initial.hidden = showImage;
+  image.hidden = !showImage;
+  image.classList.toggle('loyalty-card-thumbnail-banner', !appearance.logo && Boolean(appearance.banner));
+}
+
 function displayCard(card) {
   let row = cards.get(card.id);
   const destination = card.archived_at ? archiveList : list;
   if (!row) {
-    const item = rowTemplate.content.cloneNode(true);
-    row = item.querySelector('button');
+    row = rowTemplate.content.firstElementChild.cloneNode(true);
     row.dataset.cardId = card.id;
     cards.set(card.id, row);
   }
-  if (row.parentElement.parentElement !== destination) destination.prepend(row.parentElement);
-  row.querySelector('.loyalty-card-name').textContent = card.name;
+  const moved = row.parentElement !== destination;
+  if (moved) destination.prepend(row);
+  const name = row.querySelector('.loyalty-card-name');
+  const renamed = name.textContent !== card.name;
+  name.textContent = card.name;
   row.querySelector('.loyalty-card-count').textContent = card.archived_at ? 'Collected'
-    : card.reward_qr_url ? 'Reward ready' : `${card.stamps} / ${card.stamp_goal}`;
+    : card.reward_qr_url ? 'Reward ready' : `${card.stamps} of ${card.stamp_goal} stamps`;
   row.dataset.walletUrl = card.wallet_url || '';
   row.dataset.detailsUrl = card.details_url || '';
   row.dataset.qrUrl = card.qr_url || '';
@@ -131,7 +163,11 @@ function displayCard(card) {
   row.dataset.stampGoal = card.stamp_goal;
   row.dataset.stamps = card.stamps;
   row.dataset.reward = card.reward;
-  row.dataset.cardAppearance = JSON.stringify(card.appearance || {});
+  const appearance = card.appearance || {};
+  row.dataset.cardAppearance = JSON.stringify(appearance);
+  updateThumbnail(row, card.name, appearance);
+  if (destination === list && (moved || renamed)) sortActiveCards();
+  order.hidden = list.children.length < 2;
   list.hidden = !list.children.length;
   empty.hidden = !list.hidden;
   archive.hidden = !archiveList.children.length;
@@ -142,12 +178,12 @@ document.querySelector('#loyalty-add').addEventListener('click', () => {
   confirmation.hidden = true;
   title.textContent = 'Scan a QR code';
   dialog.showModal();
-  title.focus();
+  title.focus({ preventScroll: true });
+  dialogContent.scrollTop = 0;
   camera.start();
 });
-function showCardRow(row) {
-  if (!row) return;
-  showCard({
+function readCardRow(row) {
+  return {
     id: row.dataset.cardId,
     name: row.querySelector('.loyalty-card-name').textContent,
     stamp_goal: Number(row.dataset.stampGoal),
@@ -159,13 +195,21 @@ function showCardRow(row) {
     reward_qr_url: row.dataset.rewardQrUrl,
     archived_at: row.dataset.archivedAt,
     appearance: JSON.parse(row.dataset.cardAppearance || '{}'),
-  }, 'Loyalty card');
+  };
+}
+function showCardRow(row) {
+  if (row) showCard(readCardRow(row), 'Loyalty card');
 }
 function openCardRow(event) {
   showCardRow(event.target.closest('[data-card-id]'));
 }
-list.addEventListener('click', openCardRow);
-archiveList.addEventListener('click', openCardRow);
+const collection = list.closest('.loyalty-cards');
+collection.addEventListener('click', openCardRow);
+collection.addEventListener('error', ({ target: image }) => {
+  if (!image.matches('.loyalty-card-thumbnail-image')) return;
+  image.hidden = true;
+  image.previousElementSibling.hidden = false;
+}, true);
 newCycle.addEventListener('click', () => {
   if (nextCard) showCard(nextCard, 'New loyalty card');
 });
@@ -173,4 +217,5 @@ dialog.addEventListener('close', () => {
   if (!dialog.open) stopRefreshing();
 });
 window.addEventListener('pagehide', stopRefreshing);
+sortActiveCards();
 showCardRow(cards.get(document.body.dataset.initialCard));

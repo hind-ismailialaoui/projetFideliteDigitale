@@ -1,14 +1,14 @@
 {% set wallet_card = wallet_card | default({}) %}
+{% set appearance = wallet_card.appearance | default({}) %}
 {% set stamps = wallet_card.stamps or 0 %}
-<div class="wallet-card{% if wallet_preview %} wallet-card-native-preview{% endif %}" data-wallet-card>
+<div class="wallet-card{% if wallet_preview %} wallet-card-native-preview{% endif %}" data-wallet-card
+     {% if appearance %}style="--card-background: {{ appearance.background }}; --card-foreground: {{ appearance.foreground }}; --card-stamp-color: {{ appearance.stamp_color }}; --card-stamp-background: {{ appearance.stamp_background }}"{% endif %}>
   <div class="wallet-card-header">
     <div class="wallet-card-brand">
-      {% if wallet_preview %}
-      {% set default_logo = url_for('static', filename='wallet/icon@3x.png') %}
-      <img class="wallet-card-logo" data-wallet-logo data-wallet-fallback="{{ default_logo }}" src="{{ default_logo }}" alt="">
-      {% else %}
-      <img class="wallet-card-logo" data-wallet-logo alt="" hidden>
-      {% endif %}
+      {% set default_logo = url_for('static', filename='wallet/icon@3x.png') if wallet_preview else '' %}
+      {% set logo = appearance.logo or default_logo %}
+      <img class="wallet-card-logo" data-wallet-logo alt=""{% if default_logo %} data-wallet-fallback="{{ default_logo }}"{% endif %}
+           {% if logo %}src="{{ logo }}"{% else %}hidden{% endif %}>
       <strong data-wallet-name>{{ wallet_card.name or 'Your business' }}</strong>
     </div>
     <div class="wallet-card-progress">
@@ -17,7 +17,7 @@
     </div>
   </div>
   <div class="wallet-card-visual">
-    <img class="wallet-card-banner" data-wallet-banner alt="" hidden>
+    <img class="wallet-card-banner" data-wallet-banner alt=""{% if appearance.banner %} src="{{ appearance.banner }}"{% else %} hidden{% endif %}>
     <ol class="wallet-card-stamps" data-wallet-stamps aria-hidden="true">
       {% for position in range(wallet_card.stamp_goal or 0) %}
       <li{% if position < stamps %} class="stamped"{% endif %}></li>

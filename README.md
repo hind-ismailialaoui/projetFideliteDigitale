@@ -97,7 +97,11 @@ provider settings. The function only reports whether the caller has a password.
 
 ## Loyalty cards
 
-On Home, tap **+** to open the rear camera or choose a QR image. A recognized
+Home lists active cards by name from A to Z. Each entry shows the saved shop
+logo in a round thumbnail and the stamp progress. Select **View my card** to
+open the full Web card design and its QR. Use the close button to return to the
+list.
+Tap **+** to open the rear camera or choose a QR image. A recognized
 SOGRA code adds the card to the signed-in account and opens its confirmation.
 The printable shop QR opens the shop's loyalty card from the phone's Camera
 app when the customer is signed in. If this is their first visit to the shop,
@@ -110,6 +114,13 @@ a customer QR and displays the saved stamp count. While a card is open, it
 checks for new stamps automatically. At the target, the card shows the earned
 reward and a dedicated redemption QR. After the reward is recorded in Pro,
 the original card moves to **Archived cards** and a fresh card starts at zero.
+Archived entries show the saved shop logo in a round thumbnail on a light gray
+row. The archived card keeps its earned reward, stamp progress and the design
+saved at redemption, including its colors, logo and banner. When upgrading an
+older database, SOGRA saves the design available at the time of upgrade for
+cards already archived.
+From an archived card, **Open new card** opens the current card at the top.
+On shorter screens, the close button stays visible while you scroll to the QR.
 The customer QR is stable for an active card. The next card gets a new QR.
 The camera requires HTTPS or a local loopback address. Camera frames and
 photos are decoded in the browser.
@@ -206,6 +217,7 @@ these routes return 404.
 | Route | Preview |
 | --- | --- |
 | `/preview/home` | Customer cards and scanner |
+| `/preview/home?stack=1` | Customer home with four sample cards |
 | `/preview/account` | Customer Settings |
 | `/preview/account?pro=1` | Pro Settings |
 | `/preview/pro` | Pro card editor and demo QR |

@@ -307,7 +307,7 @@ a {
   max-width: 100%; /* Limite la largeur du titre contenant le nom choisi. */
   overflow-wrap: anywhere; /* Permet aux noms longs de revenir à la ligne. */
   margin: 0; /* Supprime les marges natives du titre. */
-  font-size: 24px; /* Taille du texte de bienvenue sur ordinateur. */
+  font-size: clamp(1.7rem, 3.5vw, 2.15rem);
   line-height: 1.1; /* Hauteur de ligne relative à la taille du titre. */
   letter-spacing: 0; /* Espacement supplémentaire entre les lettres. */
   font-weight: 700; /* Épaisseur du titre. */
@@ -317,10 +317,25 @@ a {
   margin-top: 32px;
 }
 
-.loyalty-cards h2 {
-  margin: 0 0 12px;
+.loyalty-collection-header {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin-bottom: 0.9rem;
+}
+
+.loyalty-collection-header h2 {
+  flex: 1;
+  margin: 0;
   font-size: 18px;
   line-height: 1.3;
+}
+
+.loyalty-order {
+  color: #595959;
+  font-size: 0.75rem;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
 }
 
 .loyalty-add {
@@ -328,16 +343,28 @@ a {
   place-items: center;
   width: 48px;
   height: 48px;
-  margin: 0 auto 16px;
+  flex: none;
   padding: 0;
   border: 0;
   border-radius: 50%;
   background: var(--black);
   color: white;
-  font-family: inherit;
-  font-size: 30px;
-  line-height: 1;
   cursor: pointer;
+}
+
+.loyalty-add::before,
+.loyalty-add::after {
+  content: "";
+  grid-area: 1 / 1;
+  width: 18px;
+  height: 2px;
+  border-radius: 1px;
+  background: currentColor;
+}
+
+.loyalty-add::after {
+  width: 2px;
+  height: 18px;
 }
 
 .loyalty-add:hover,
@@ -380,12 +407,14 @@ a {
 }
 
 .loyalty-card-row {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: 14px;
+  gap: 0.75rem;
   width: 100%;
-  padding: 14px 16px;
-  border: 1px solid var(--border);
+  min-height: 4.25rem;
+  padding: 0.6rem 1.05rem 0.6rem 0.7rem;
+  border: 1px solid #e2e2e2;
   border-radius: var(--radius-pill);
   background: white;
   color: var(--text);
@@ -398,20 +427,70 @@ a {
   background: #f7f7f7;
 }
 
-.loyalty-card-row .loyalty-card-icon {
-  flex: none;
+.loyalty-card-row:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 3px;
+}
+
+.loyalty-card-summary {
+  display: grid;
+  gap: 0.2rem;
 }
 
 .loyalty-card-name {
   overflow-wrap: anywhere;
+  font-weight: 680;
+  line-height: 1.25;
 }
 
 .loyalty-card-count {
-  margin-left: auto;
   color: #595959;
   font-size: 0.85rem;
   font-variant-numeric: tabular-nums;
+}
+
+.loyalty-card-thumbnail {
+  display: grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+  border-radius: 50%;
+  background: var(--card-background, #191919);
+  color: var(--card-foreground, #fff);
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+.loyalty-card-thumbnail-image {
+  width: 100%;
+  height: 100%;
+  padding: 0.4rem;
+  object-fit: contain;
+}
+
+.loyalty-card-thumbnail-banner {
+  padding: 0;
+  object-fit: cover;
+}
+
+.loyalty-card-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  color: #404040;
+  font-size: 0.75rem;
+  font-weight: 650;
   white-space: nowrap;
+}
+
+.loyalty-card-chevron {
+  width: 0.45rem;
+  height: 0.45rem;
+  border: solid currentColor;
+  border-width: 1.5px 1.5px 0 0;
+  transform: rotate(45deg);
 }
 
 .loyalty-archive {
@@ -423,6 +502,19 @@ a {
   margin-bottom: 0.6rem;
   color: #595959;
   cursor: pointer;
+}
+
+.loyalty-archive .loyalty-card-row {
+  background: #f0f0f0;
+}
+
+.loyalty-archive .loyalty-card-row:hover {
+  background: #e9e9e9;
+}
+
+.loyalty-archive .loyalty-card-thumbnail,
+#loyalty-confirmation[data-archived] .wallet-card {
+  filter: saturate(0.55);
 }
 
 .loyalty-dialog {
@@ -445,6 +537,30 @@ a {
   justify-content: space-between;
   gap: 10px;
   margin-bottom: 14px;
+}
+
+#loyalty-dialog {
+  overflow: hidden;
+  padding: 0;
+}
+
+#loyalty-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+#loyalty-dialog .loyalty-dialog-header {
+  flex: none;
+  margin: 0;
+  padding: 10px 18px;
+}
+
+.loyalty-dialog-content {
+  min-height: 0;
+  overflow-y: auto;
+  overflow-anchor: none;
+  overscroll-behavior: contain;
+  padding: 14px 18px 18px;
 }
 
 .loyalty-dialog-header h2 {
@@ -776,9 +892,6 @@ a {
     padding-top: 36px; /* Position verticale de Account recovery sur mobile. */
   }
 
-  .welcome-page h1 {
-    font-size: 22px; /* Taille du titre Welcome sur mobile. */
-  }
 }
 
 /* Explications relatives aux données demandées et au code envoyé. */

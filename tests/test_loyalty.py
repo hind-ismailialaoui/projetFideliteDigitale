@@ -141,7 +141,13 @@ class LoyaltyTests(unittest.TestCase):
         self.assertEqual(self.scan(shop_qr).json['stamps'], 2)
 
     def test_reward_redemption_archives_card_opens_new_cycle_and_records_proof_once(self):
-        loyalty.save_merchant_program(self.database, 'merchant', 'Bakery', 1, 'A free baguette')
+        images = {}
+        for kind, color in [('logo', 'red'), ('banner', 'blue')]:
+            data = BytesIO()
+            Image.new('RGB', (20, 20), color).save(data, format='PNG')
+            images[kind] = data.getvalue()
+        loyalty.save_merchant_program(self.database, 'merchant', 'Bakery', 1, 'A free baguette',
+                                      design={'background': '#f5e1c4', 'stamp_color': '#a32020'}, images=images)
         program = loyalty.merchant_program(self.database, 'merchant')
         shop_qr = loyalty.QR_PREFIX + program['code']
         self.sign_in('customer')
@@ -186,6 +192,9 @@ class LoyaltyTests(unittest.TestCase):
         self.assertEqual(first['kind'], 'reward')
         self.assertEqual(first['reward'], 'A free baguette')
         self.assertTrue(first['redeemed'])
+        loyalty.save_merchant_program(self.database, 'merchant', 'New Bakery', 3, 'A free croissant',
+                                      design={'background': '#d6e4bc', 'stamp_color': '#132e1d'},
+                                      images={'logo': images['banner'], 'banner': None})
         second = claim().json
         self.assertFalse(second['redeemed'])
         self.assertEqual(second['recorded_at'], first['recorded_at'])
@@ -210,17 +219,59 @@ class LoyaltyTests(unittest.TestCase):
         self.assertIsNone(archived['reward_qr_url'])
         self.assertIsNone(archived['qr_url'])
         self.assertEqual(self.client.get(reward_url).status_code, 404)
-        self.assertIn(b'Archived cards', self.client.get('/home').data)
+        self.assertEqual((archived['name'], archived['reward'], archived['stamps'], archived['stamp_goal']),
+                         ('Bakery', 'A free baguette', 1, 1))
+        appearance = archived['appearance']
+        self.assertEqual(appearance['background'], '#f5e1c4')
+        self.assertEqual(appearance['stamp_color'], '#a32020')
+        for kind, image in images.items():
+            with self.client.get(appearance[kind]) as response:
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.data, image)
+                self.assertEqual(response.headers['Cache-Control'], 'private, no-store')
+        home = self.client.get('/home').data.split(b'id="loyalty-archive-list"')[1]
+        self.assertIn(b'src="' + appearance['logo'].encode() + b'"', home)
+        self.sign_in('another-customer')
+        self.assertEqual(self.client.get(appearance['logo']).status_code, 404)
+        self.auth.return_value = None
+        self.assertEqual(self.client.get(appearance['logo']).status_code, 404)
+        self.sign_in('customer')
         new = archived['next_card']
         self.assertNotEqual(new['id'], card['id'])
         self.assertNotEqual(new['qr_url'], card['qr_url'])
         self.assertEqual(new['reward'], 'A free croissant')
         self.assertEqual(new['stamps'], 0)
         self.assertEqual(new['stamp_goal'], 3)
+        self.assertEqual(new['appearance']['background'], '#d6e4bc')
+        self.assertEqual(new['appearance']['banner'], '')
+        with self.client.get(new['appearance']['logo']) as response:
+            self.assertEqual(response.data, images['banner'])
         self.assertEqual(self.scan(shop_qr).json['id'], new['id'])
         with loyalty.database(self.database) as connection:
             self.assertEqual(connection.execute("SELECT count(*) FROM loyalty_stamps").fetchone()[0], 1)
             self.assertEqual(connection.execute("SELECT count(*) FROM loyalty_cards").fetchone()[0], 2)
+
+    def test_existing_archive_preserves_design_available_at_upgrade(self):
+        loyalty.save_merchant_program(self.database, 'merchant', 'Bakery', 1, 'Bread',
+                                      design={'background': '#443322'}, images={'logo': b'original logo'})
+        program = loyalty.merchant_program(self.database, 'merchant')
+        card = loyalty.enroll(self.database, 'customer', loyalty.QR_PREFIX + program['code'])
+        loyalty.stamp_member_card(self.database, 'merchant', loyalty.MEMBER_QR_PREFIX + card['id'], uuid4().hex)
+        earned = loyalty.owned_card(self.database, 'customer', card['id'])
+        loyalty.redeem_reward(self.database, 'merchant', loyalty.REWARD_QR_PREFIX + earned['reward_code'])
+        with loyalty.database(self.database) as connection:
+            connection.execute('DROP TABLE archived_card_designs')
+            connection.execute('DROP TABLE archived_card_artwork')
+
+        loyalty.save_merchant_program(self.database, 'merchant', 'Bakery', 2, 'Cake',
+                                      design={'background': '#ccaabb'}, images={'logo': None, 'banner': b'new banner'})
+        archived = loyalty.owned_card(self.database, 'customer', card['id'])
+        self.assertEqual(archived['background'], '#443322')
+        self.assertEqual(archived['logo_version'], program['logo_version'])
+        self.assertIsNone(archived['banner_version'])
+        self.assertEqual(loyalty.archived_card_artwork(
+            self.database, 'customer', card['id'], 'logo', archived['logo_version'],
+        ), b'original logo')
 
     def test_previous_schema_preserves_completed_card_and_awards_unclaimed_reward(self):
         previous = self.database.with_name('before-rewards.sqlite3')

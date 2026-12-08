@@ -20,8 +20,12 @@ MAX_STAMP_GOAL = 20
 DEMO_CARD = {"id": "demo", "name": "SOGRA Demo", "wallet_url": None, "stamps": 0,
              "stamp_goal": DEFAULT_STAMP_GOAL, "reward": "A free coffee"}
 DESIGN_FIELDS = "design.background, design.stamp_color, design.logo_version, design.banner_version"
+CARD_DESIGN_FIELDS = ", ".join(
+    f"CASE WHEN card.archived_at IS NULL THEN design.{field} ELSE archived_design.{field} END AS {field}"
+    for field in ("background", "stamp_color", "logo_version", "banner_version")
+)
 CARD_FIELDS = f"""card.id, card.archived_at, prize.code AS reward_code, program.code AS program_code,
-    {DESIGN_FIELDS},
+    {CARD_DESIGN_FIELDS},
     coalesce(prize.card_name, program.name) AS name,
     coalesce(prize.stamp_goal, program.stamp_goal) AS stamp_goal,
     coalesce(prize.reward, program.reward) AS reward,
@@ -33,6 +37,7 @@ CARD_TABLES = """
     JOIN loyalty_programs AS program ON program.slug = card.program_slug
     LEFT JOIN loyalty_rewards AS prize ON prize.card_id = card.id
     LEFT JOIN loyalty_card_designs AS design ON design.program_slug = program.slug
+    LEFT JOIN archived_card_designs AS archived_design ON archived_design.card_id = card.id
 """
 CARDS_SCHEMA = """
     CREATE TABLE IF NOT EXISTS loyalty_cards (
@@ -137,8 +142,57 @@ def database(path):
         connection.execute(REWARDS_SCHEMA)
         for index in CARD_INDEXES:
             connection.execute(index)
+        if not archive_designs_initialized(connection):
+            migrate_archive_designs(connection)
         with connection:
             yield connection
+
+
+def archive_designs_initialized(connection):
+    return connection.execute("""
+        SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'archived_card_designs'
+    """).fetchone() is not None
+
+
+def migrate_archive_designs(connection):
+    with connection:
+        connection.execute("BEGIN IMMEDIATE")
+        if archive_designs_initialized(connection):
+            return
+        connection.execute("""
+            CREATE TABLE archived_card_artwork (version TEXT PRIMARY KEY, image BLOB NOT NULL)
+        """)
+        connection.execute("""
+            CREATE TABLE archived_card_designs (
+                card_id TEXT PRIMARY KEY REFERENCES loyalty_cards (id) ON DELETE CASCADE,
+                background TEXT NOT NULL, stamp_color TEXT NOT NULL,
+                logo_version TEXT REFERENCES archived_card_artwork (version),
+                banner_version TEXT REFERENCES archived_card_artwork (version)
+            )
+        """)
+        snapshot_card_designs(connection)
+
+
+def snapshot_card_designs(connection, card_id=None):
+    selection = "card.id = ?" if card_id else "card.archived_at IS NOT NULL"
+    params = (card_id,) if card_id else ()
+    for kind in ("logo", "banner"):
+        connection.execute(f"""
+            INSERT OR IGNORE INTO archived_card_artwork (version, image)
+            SELECT design.{kind}_version, design.{kind}
+            FROM loyalty_card_designs AS design
+            WHERE design.{kind}_version IS NOT NULL AND design.program_slug IN (
+                SELECT card.program_slug FROM loyalty_cards AS card WHERE {selection}
+            )
+        """, params)
+    connection.execute(f"""
+        INSERT INTO archived_card_designs (card_id, background, stamp_color, logo_version, banner_version)
+        SELECT card.id, coalesce(design.background, ?), coalesce(design.stamp_color, ?),
+               design.logo_version, design.banner_version
+        FROM loyalty_cards AS card
+        LEFT JOIN loyalty_card_designs AS design ON design.program_slug = card.program_slug
+        WHERE {selection}
+    """, (DEFAULT_BACKGROUND, DEFAULT_STAMP_COLOR, *params))
 
 
 def migrate_card_cycles(connection):
@@ -320,6 +374,19 @@ def program_artwork(path, code):
     return dict(row) if row else {}
 
 
+def archived_card_artwork(path, user_id, card_id, kind, version):
+    with database(path) as connection:
+        row = connection.execute("""
+            SELECT artwork.image
+            FROM loyalty_cards AS card
+            JOIN archived_card_designs AS design ON design.card_id = card.id
+            JOIN archived_card_artwork AS artwork ON artwork.version = CASE ?
+                WHEN 'logo' THEN design.logo_version WHEN 'banner' THEN design.banner_version END
+            WHERE card.user_id = ? AND card.id = ? AND card.archived_at IS NOT NULL AND artwork.version = ?
+        """, (kind, user_id, card_id, version)).fetchone()
+    return row["image"] if row else None
+
+
 def grant_earned_rewards(connection, program_slug=None):
     # Legacy cards and a lowered target can both qualify without a new scan.
     # A completed card keeps the reward promised at the time it qualified.
@@ -411,6 +478,7 @@ def redeem_reward(path, merchant_id, payload):
             return {"reward": card["reward"], "redeemed": False, "recorded_at": card["archived_at"]}
         now = datetime.now(timezone.utc).isoformat(timespec="seconds")
         connection.execute("UPDATE loyalty_cards SET archived_at = ? WHERE id = ?", (now, card["id"]))
+        snapshot_card_designs(connection, card["id"])
         connection.execute("""
             INSERT INTO loyalty_cards (id, user_id, program_slug) VALUES (?, ?, ?)
         """, (uuid4().hex, card["user_id"], card["program_slug"]))

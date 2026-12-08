@@ -29,7 +29,8 @@ details.
   setting up their profile or saving edits in Settings.
 - Keep shop enrollment QR codes stable across design edits. Stamp scans and reward
   redemptions are scoped to the merchant and idempotent on retry. A redeemed card
-  stays in the archive and the customer gets a fresh card at zero stamps.
+  keeps its earned reward and the design saved at redemption. The customer gets
+  a fresh card at zero stamps.
 
 ## Visual direction
 
@@ -57,6 +58,10 @@ details.
 - In the Pro card editor, center each preview and give it enough width to read
   at card size. Keep the Web card content centered. Give each Wallet preview
   its platform's field layout and use a signed pass to verify the native result.
+- Use round thumbnails with the saved merchant logo on customer Home. Give
+  archived entries a light gray background. Label the action **View my card**
+  and open the merchant's full Web card design with a close button and a QR for
+  active cards.
 - For UI changes, show a local preview and check both desktop and narrow mobile
   widths. The owner has reviewed visual changes locally before asking to publish
   them. GitHub and alwaysdata are separate steps.

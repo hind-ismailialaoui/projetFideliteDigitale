@@ -274,17 +274,39 @@ class ProTests(unittest.TestCase):
                 self.assertEqual(image.size, (40, 20))
             artwork.close()
 
+        home = self.client.get('/home').get_data(as_text=True)
+        self.assertIn('--card-background: #f4dfca', home)
+        self.assertIn(f'src="{appearance["logo"]}"', home)
+        self.assertIn(f'data-qr-url="{returned["qr_url"]}"', home)
+        self.assertIn('1 of 10 stamps', home)
+        self.assertIn('View my card', home)
+
         bad = self.post('/pro/card', background='#004433',
                         logo=(BytesIO(b'<svg></svg>'), 'fake.png'))
         self.assertEqual(bad.status_code, 400)
         self.assertIn(b'Choose a readable PNG or JPEG', bad.data)
         self.assertEqual(self.post('/loyalty/scan', qr=qr).json['appearance'], appearance)
 
+        with BytesIO() as photo:
+            Image.new('RGB', (32, 32), '#25463b').save(photo, 'PNG')
+            photo.seek(0)
+            self.assertEqual(self.post('/pro/card', logo=(photo, 'new-logo.png')).status_code, 303)
+        updated = self.client.get(returned['details_url']).json
+        new_logo = updated['appearance']['logo']
+        self.assertNotEqual(new_logo, appearance['logo'])
+        self.assertEqual(updated['qr_url'], returned['qr_url'])
+        self.assertIn(f'src="{new_logo}"', self.client.get('/home').get_data(as_text=True))
+        with self.client.get(new_logo) as artwork:
+            self.assertEqual(artwork.status_code, 200)
+            with Image.open(BytesIO(artwork.data)) as image:
+                self.assertEqual(image.getpixel((0, 0))[:3], (37, 70, 59))
+
         self.assertEqual(self.post('/pro/card', remove_logo='1').status_code, 303)
         current = self.post('/loyalty/scan', qr=qr).json['appearance']
         self.assertFalse(current['logo'])
         self.assertEqual(current['banner'], appearance['banner'])
-        self.assertEqual(self.client.get(appearance['logo']).status_code, 404)
+        self.assertEqual(self.client.get(new_logo).status_code, 404)
+        self.assertIn(f'src="{current["banner"]}"', self.client.get('/home').get_data(as_text=True))
 
     @patch('app.authenticated_user')
     def test_large_card_uploads_stay_light_after_saving(self, authenticate):
