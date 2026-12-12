@@ -777,8 +777,13 @@ a {
 }
 
 .loyalty-wallet-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
   margin-top: 18px;
-  text-align: center;
+  padding-block: 8px;
 }
 
 .loyalty-wallet-action {
@@ -793,6 +798,22 @@ a {
   font: inherit;
   font-weight: 600;
   text-decoration: none;
+}
+
+.google-wallet-button {
+  display: block;
+  margin-inline: auto;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  cursor: pointer;
+}
+
+.google-wallet-button img {
+  display: block;
+  max-width: 100%;
+  height: auto;
 }
 
 .loyalty-cards [hidden],

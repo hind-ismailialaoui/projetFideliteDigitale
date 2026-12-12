@@ -14,6 +14,7 @@ const rewardName = confirmation.querySelector('[data-reward-name]');
 const rewardMessage = confirmation.querySelector('[data-reward-message]');
 const newCycle = confirmation.querySelector('.loyalty-new-cycle');
 const wallet = document.querySelector('#loyalty-wallet-link');
+const googleWallet = document.querySelector('#loyalty-google-wallet');
 const walletActions = document.querySelector('#loyalty-wallet-actions');
 const list = document.querySelector('#loyalty-list');
 const order = document.querySelector('#loyalty-order');
@@ -68,7 +69,14 @@ function displayDetails(card) {
   } else {
     wallet.removeAttribute('href');
   }
-  walletActions.hidden = !card.wallet_url;
+  wallet.hidden = !card.wallet_url;
+  if (card.google_wallet_url) {
+    googleWallet.action = card.google_wallet_url;
+  } else {
+    googleWallet.removeAttribute('action');
+  }
+  googleWallet.hidden = !card.google_wallet_url;
+  walletActions.hidden = wallet.hidden && googleWallet.hidden;
 }
 
 async function refreshCard(selection) {
@@ -156,6 +164,7 @@ function displayCard(card) {
   row.querySelector('.loyalty-card-count').textContent = card.archived_at ? 'Collected'
     : card.reward_qr_url ? 'Reward ready' : `${card.stamps} of ${card.stamp_goal} stamps`;
   row.dataset.walletUrl = card.wallet_url || '';
+  row.dataset.card.google_wallet_url = card.google_wallet_url || '';
   row.dataset.detailsUrl = card.details_url || '';
   row.dataset.qrUrl = card.qr_url || '';
   row.dataset.rewardQrUrl = card.reward_qr_url || '';
@@ -190,6 +199,7 @@ function readCardRow(row) {
     stamps: Number(row.dataset.stamps),
     reward: row.dataset.reward,
     wallet_url: row.dataset.walletUrl,
+    google_wallet_url: row.dataset.card.google_wallet_url,
     details_url: row.dataset.detailsUrl,
     qr_url: row.dataset.qrUrl,
     reward_qr_url: row.dataset.rewardQrUrl,

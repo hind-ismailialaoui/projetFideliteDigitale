@@ -19,7 +19,9 @@ details.
   add stamps, redeem rewards and see insights. The UI is currently in English.
 - The long-term customer experience is Wallet-first on Apple Wallet and Google
   Wallet. The current web flow is usable today. Apple pass downloads depend on
-  signing configuration. Google Wallet is future work.
+  signing configuration. Google Wallet has its own Pro preview and test pass.
+  Enable customer saves after issuer approval and testing on Android. Google
+  Wallet uses a single pass per customer and program across reward cycles.
 - Customer and merchant accounts are distinct, with separate browser sessions
   and different verified email addresses. Pro registration requires a French
   SIRET. The storefront keeps **Log in** and **Register** as separate actions.
@@ -78,7 +80,8 @@ details.
   [auth_sessions.py](auth_sessions.py) holds browser sessions.
   [business_registry.py](business_registry.py) verifies the SIRET.
   [insights.py](insights.py) builds merchant reports and
-  [wallet_pass.py](wallet_pass.py) signs Apple Wallet passes.
+  [wallet_pass.py](wallet_pass.py) signs Apple Wallet passes. [google_wallet.py](google_wallet.py)
+  signs Google Wallet save links and sends class and pass updates.
 - Run `python3 -m unittest discover -s tests -v`. Use the debug previews in
   the README for isolated visual checks. Production databases, environment
   files and Wallet certificates belong outside Git.

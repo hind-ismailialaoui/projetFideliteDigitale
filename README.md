@@ -100,7 +100,7 @@ provider settings. The function only reports whether the caller has a password.
 Home lists active cards by name from A to Z. Each entry shows the saved shop
 logo in a round thumbnail and the stamp progress. Select **View my card** to
 open the full Web card design and its QR. Use the close button to return to the
-list.
+list. Configured Wallet actions appear below the QR on active cards.
 Tap **+** to open the rear camera or choose a QR image. A recognized
 SOGRA code adds the card to the signed-in account and opens its confirmation.
 The printable shop QR opens the shop's loyalty card from the phone's Camera
@@ -143,12 +143,16 @@ your verified email and SIRET. Returning merchants can log in with Google or
 their email and password. Under **My card**, the merchant can
 edit the suggested card title, choose 1–20 stamp spaces and add an optional reward.
 Merchants can set the card and stamp colors and upload a logo and banner.
-The Web and Apple Wallet previews update together as they edit and let them
-check empty, partially stamped and completed cards. The editor displays
-centered cards side by side when space allows and stacks them on narrow screens.
+The Web, Apple Wallet and Google Wallet previews update together as they edit
+and let them check empty, partially stamped and completed cards. The editor
+places previews side by side when space allows and centers them as they wrap.
 The Apple Wallet preview follows the store card layout with the shop's logo
 and name on the left, the stamp count on the right, and a centered stamp strip
 and sample QR.
+The Google Wallet preview uses the loyalty pass's logo, card color, numerical
+stamp count, reward, QR and optional hero image. Google Wallet renders those
+fields on the device. Stamp color applies to the graphical stamps on Web and
+Apple Wallet.
 SOGRA stores images as PNGs and applies the saved design to existing customer
 cards. Creating the card generates the shop QR, available as a PNG. Saving
 settings later keeps the enrollment QR and customer card identifiers. Cards
@@ -191,7 +195,7 @@ shows a demo QR that works in `/preview/home`.
 
 The web loyalty flow is available as-is. Apple Wallet pass downloads are
 available when the signing certificates are configured. Pass updates require
-a fresh download. Google Wallet is planned.
+a fresh download.
 
 1. In Apple Developer, [register a Pass Type ID and issue its signing certificate](https://developer.apple.com/help/account/capabilities/create-wallet-identifiers-and-certificates/).
    Use a [certificate signing request from Keychain Access](https://developer.apple.com/help/account/certificates/create-a-certificate-signing-request/).
@@ -209,6 +213,43 @@ Mac and transfer the file to your iPhone. The native Wallet UI renders the pass.
 Customers can use **Add to Apple Wallet** on their own SOGRA card. SOGRA signs a
 pass for each membership, using the colors, logo and banner saved by the merchant.
 
+### Native Google Wallet
+
+Google Wallet uses a loyalty class for each shop program and a saved pass for
+each customer membership. **Add to Google Wallet** opens the official save
+flow. The pass uses the current stamp or reward QR. When a reward is redeemed,
+the pass updates to the fresh cycle and the completed card stays in the SOGRA
+archive. Pro can issue a test pass from the saved design with a sample QR.
+
+1. Create a Google Wallet issuer in the [Google Pay & Wallet Console](https://pay.google.com/business/console/).
+   Complete its business profile and note the issuer ID.
+2. In Google Cloud, [enable Google Wallet API and create a service account](https://developers.google.com/wallet/retail/loyalty-cards/getting-started/auth/rest).
+   Generate a JSON key and invite the service account email to your Wallet
+   issuer as a **Developer**.
+3. Store the key outside the web root and Git. Set `WALLET_GOOGLE_ISSUER_ID`
+   and `WALLET_GOOGLE_SERVICE_ACCOUNT_FILE` to the issuer ID and private JSON
+   path. `AUTH_CALLBACK_URL` supplies the public HTTPS origin that Google uses
+   to retrieve the logo and banner. Restart after configuring the environment.
+4. Save a card in Pro and use the Google Wallet test action to add it to an
+   eligible test account. Check the native layout on Android. The issuer starts
+   in demo mode and supports issuer admins, developers and configured test
+   accounts. Use the console to [request publishing access](https://developers.google.com/wallet/retail/loyalty-cards/getting-started/request-publishing-access).
+5. After approval, set `WALLET_GOOGLE_CUSTOMERS_ENABLED=true` and restart to
+   display the public save action in the customer area. Verify an actual
+   customer pass from enrollment through a stamp and reward redemption.
+
+After enabling customer saves, run `python -m flask --app app sync-google-wallet`
+every minute as a [scheduled task](https://help.alwaysdata.com/fr/docs/hebergement-web/taches-planifiees/).
+For alwaysdata, use the app directory `/home/sogra/sogra` and run the command
+with `/home/sogra/sogra/.venv/bin/python`. Scan updates are attempted after the
+loyalty write commits. The task retries failed updates and pushes merchant design
+edits to passes already requested by customers. Pending updates are stored in
+the private loyalty SQLite database. The customer QR is still checked by SOGRA
+at scan time.
+
+The English **Add to Google Wallet** button is the official SVG from Google's
+[brand guidelines](https://developers.google.com/wallet/retail/loyalty-cards/resources/brand-guidelines).
+
 ## Verification
 
 Flask debug mode offers a few screens with sample data. Outside debug mode
@@ -220,7 +261,7 @@ these routes return 404.
 | `/preview/home?stack=1` | Customer home with four sample cards |
 | `/preview/account` | Customer Settings |
 | `/preview/account?pro=1` | Pro Settings |
-| `/preview/pro` | Pro card editor and demo QR |
+| `/preview/pro` | Pro card editor with Web, Apple Wallet and Google Wallet previews and a demo QR |
 | `/preview/pro?setup=1` | Pro setup |
 
 Run `python3 -m unittest discover -s tests -v`. The tests mock email delivery.

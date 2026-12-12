@@ -1,0 +1,32 @@
+{% set google_logo_fallback = url_for('static', filename='brand/sogra-s-tampon.png') %}
+{% set appearance = settings.appearance %}
+<div class="google-wallet-preview" data-google-wallet-preview
+     style="--card-background: {{ appearance.background }}; --card-foreground: {{ appearance.foreground }}">
+  <header class="google-wallet-preview-brand">
+    <span class="google-wallet-preview-logo">
+      <img src="{{ appearance.logo or google_logo_fallback }}" data-google-wallet-logo
+           data-logo-fallback="{{ google_logo_fallback }}" alt="">
+    </span>
+    <div>
+      <span>SOGRA</span>
+      <strong data-google-wallet-title>{{ settings.name or 'Your business' }}</strong>
+    </div>
+  </header>
+  <dl class="google-wallet-preview-fields">
+    <div>
+      <dt>Stamps</dt>
+      <dd data-google-wallet-progress aria-live="polite">{{ (settings.stamp_goal + 1) // 2 }} / {{ settings.stamp_goal }}</dd>
+    </div>
+    <div data-google-wallet-reward{% if not settings.reward %} hidden{% endif %}>
+      <dt data-google-wallet-reward-label>Reward</dt>
+      <dd data-google-wallet-reward-value>{{ settings.reward }}</dd>
+    </div>
+  </dl>
+  <figure class="google-wallet-preview-qr">
+    <img src="{{ url_for('static', filename='brand/preview-qr.png') }}"
+         width="108" height="108" alt="Example QR code">
+    <figcaption data-google-wallet-action>Collect a stamp</figcaption>
+  </figure>
+  <img class="google-wallet-preview-banner" data-google-wallet-banner
+       {% if appearance.banner %}src="{{ appearance.banner }}"{% else %}hidden{% endif %} alt="">
+</div>

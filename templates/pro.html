@@ -115,18 +115,35 @@
             <h3 id="apple-wallet-preview-title">Apple Wallet <small>Preview</small></h3>
             {% set wallet_preview = true %}
             {% include '_wallet_card.html' %}
+            {% if wallet_ready and not preview %}
+            <div class="pro-wallet-test">
+              {% if program %}
+              <a class="site-button" href="{{ url_for('pro_wallet_test') }}">Test in Apple Wallet</a>
+              <p>Open the signed test pass on an iPhone. It uses your last saved settings.</p>
+              {% else %}
+              <p>Save your card to download a signed pass for iPhone testing.</p>
+              {% endif %}
+            </div>
+            {% endif %}
+          </section>
+          <section aria-labelledby="google-wallet-preview-title">
+            <h3 id="google-wallet-preview-title">Google Wallet <small>Preview</small></h3>
+            {% include '_google_wallet_preview.html' %}
+            {% if google_wallet_ready and not preview %}
+            <div class="pro-wallet-test">
+              {% if program %}
+              <form method="post" action="{{ url_for('pro_google_wallet_test') }}">
+                <input type="hidden" name="csrf_token" value="{{ session.csrf_token }}">
+                {% include '_google_wallet_button.html' %}
+              </form>
+              <p>Add a test pass with your last saved settings. Its QR is for preview only.</p>
+              {% else %}
+              <p>Save your card to create a Google Wallet test pass.</p>
+              {% endif %}
+            </div>
+            {% endif %}
           </section>
         </div>
-        {% if wallet_ready and not preview %}
-        <div class="pro-wallet-test">
-          {% if program %}
-          <a class="site-button" href="{{ url_for('pro_wallet_test') }}">Test in Apple Wallet</a>
-          <p>Open the signed test pass on an iPhone. It uses your last saved settings.</p>
-          {% else %}
-          <p>Save your card to download a signed pass for iPhone testing.</p>
-          {% endif %}
-        </div>
-        {% endif %}
       </section>
     </div>
 

@@ -2,6 +2,7 @@ import { updateWalletCard } from './wallet-card.js';
 
 const form = document.querySelector('#card-settings');
 const cards = document.querySelectorAll('[data-wallet-card]');
+const googleWallet = document.querySelector('[data-google-wallet-preview]');
 const name = form.elements.business_name;
 const goal = form.elements.stamp_goal;
 const reward = form.elements.reward;
@@ -39,6 +40,24 @@ function contrastingText(hex) {
   return linear[0] * 0.2126 + linear[1] * 0.7152 + linear[2] * 0.0722 < 0.179 ? '#ffffff' : '#000000';
 }
 
+function refreshGoogleWallet(title, progress, rewardText, rewardReady, appearance) {
+  googleWallet.style.setProperty('--card-background', appearance.background);
+  googleWallet.style.setProperty('--card-foreground', appearance.foreground);
+  googleWallet.querySelector('[data-google-wallet-title]').textContent = title || 'Your business';
+  googleWallet.querySelector('[data-google-wallet-progress]').textContent = progress;
+  googleWallet.querySelector('[data-google-wallet-reward]').hidden = !rewardText && !rewardReady;
+  googleWallet.querySelector('[data-google-wallet-reward-value]').textContent = rewardText || 'Loyalty reward';
+  googleWallet.querySelector('[data-google-wallet-reward-label]').textContent = rewardReady ? 'Reward ready' : 'Reward';
+  googleWallet.querySelector('[data-google-wallet-action]').textContent = rewardReady ? 'Claim your reward' : 'Collect a stamp';
+  const logo = googleWallet.querySelector('[data-google-wallet-logo]');
+  const source = appearance.logo || logo.dataset.logoFallback;
+  if (logo.getAttribute('src') !== source) logo.src = source;
+  const banner = googleWallet.querySelector('[data-google-wallet-banner]');
+  if (appearance.banner && banner.getAttribute('src') !== appearance.banner) banner.src = appearance.banner;
+  if (!appearance.banner) banner.removeAttribute('src');
+  banner.hidden = !appearance.banner;
+}
+
 function refresh() {
   if (goal.validity.valid) previewGoal = goal.valueAsNumber;
   const state = previewState?.value ?? 'progress';
@@ -57,10 +76,11 @@ function refresh() {
     logo: previewArtwork('logo'),
     banner: previewArtwork('banner'),
   };
-  for (const card of cards) {
-    updateWalletCard(card, name.value.trim(), previewGoal, reward.value.trim(),
-      previewStamps[state], 'preview', appearance);
-  }
+  const title = name.value.trim();
+  const rewardText = reward.value.trim();
+  const stamps = previewStamps[state];
+  for (const card of cards) updateWalletCard(card, title, previewGoal, rewardText, stamps, 'preview', appearance);
+  refreshGoogleWallet(title, `${stamps} / ${previewGoal}`, rewardText, state === 'complete', appearance);
   if (qrCaption) {
     qrCaption.textContent = state === 'complete'
       ? 'Show this code to staff to claim your reward.'

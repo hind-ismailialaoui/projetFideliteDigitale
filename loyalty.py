@@ -3,6 +3,7 @@ import json
 import re
 import secrets
 import sqlite3
+import time
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -97,6 +98,18 @@ CARD_DESIGNS_SCHEMA = """
     );
 """
 
+GOOGLE_WALLET_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS google_wallet_passes (
+        user_id TEXT NOT NULL,
+        program_slug TEXT NOT NULL REFERENCES loyalty_programs (slug),
+        revision INTEGER NOT NULL DEFAULT 1,
+        synced_revision INTEGER NOT NULL DEFAULT 0,
+        sync_until REAL NOT NULL DEFAULT 0,
+        PRIMARY KEY (user_id, program_slug)
+    );
+    CREATE INDEX IF NOT EXISTS google_wallet_passes_by_program ON google_wallet_passes (program_slug);
+"""
+
 
 @contextmanager
 def database(path):
@@ -117,7 +130,7 @@ def database(path):
             );
             CREATE TABLE IF NOT EXISTS customer_accounts (user_id TEXT PRIMARY KEY);
             {STAMPS_SCHEMA};
-        """ + MERCHANT_ESTABLISHMENTS_SCHEMA + CARD_DESIGNS_SCHEMA)
+        """ + MERCHANT_ESTABLISHMENTS_SCHEMA + CARD_DESIGNS_SCHEMA + GOOGLE_WALLET_SCHEMA)
         if "reward" not in {row["name"] for row in connection.execute("PRAGMA table_info(loyalty_programs)")}:
             with connection:
                 connection.execute("BEGIN IMMEDIATE")
@@ -247,6 +260,7 @@ def program_qr(path, slug, name):
             INSERT INTO loyalty_programs (slug, name, code) VALUES (?, ?, ?)
             ON CONFLICT (slug) DO UPDATE SET name = excluded.name
         """, (slug, name, secrets.token_urlsafe(18)))
+        connection.execute("UPDATE google_wallet_passes SET revision = revision + 1 WHERE program_slug = ?", (slug,))
         program = connection.execute(
             "SELECT code FROM loyalty_programs WHERE slug = ?", (slug,),
         ).fetchone()
@@ -361,6 +375,7 @@ def save_merchant_program(path, owner_user_id, name, stamp_goal, reward, *, desi
                     connection.execute(f"""
                         UPDATE loyalty_card_designs SET {kind} = ?, {kind}_version = ? WHERE program_slug = ?
                     """, (image, version, slug))
+        connection.execute("UPDATE google_wallet_passes SET revision = revision + 1 WHERE program_slug = ?", (slug,))
 
 
 def program_artwork(path, code):
@@ -457,6 +472,8 @@ def stamp_member_card(path, merchant_id, payload, scan_id):
                 INSERT INTO loyalty_rewards (card_id, code, card_name, reward, stamp_goal)
                 VALUES (?, ?, ?, ?, ?)
             """, (card["id"], secrets.token_hex(16), card["name"], card["reward"], card["stamp_goal"]))
+        if added:
+            queue_google_wallet_card(connection, card["id"])
         return {**card, "stamps": stamps, "added": added}
 
 
@@ -475,14 +492,16 @@ def redeem_reward(path, merchant_id, payload):
         if card is None:
             return None
         if card["archived_at"]:
-            return {"reward": card["reward"], "redeemed": False, "recorded_at": card["archived_at"]}
+            return {"reward": card["reward"], "redeemed": False, "recorded_at": card["archived_at"],
+                    "card_id": card["id"]}
         now = datetime.now(timezone.utc).isoformat(timespec="seconds")
         connection.execute("UPDATE loyalty_cards SET archived_at = ? WHERE id = ?", (now, card["id"]))
         snapshot_card_designs(connection, card["id"])
         connection.execute("""
             INSERT INTO loyalty_cards (id, user_id, program_slug) VALUES (?, ?, ?)
         """, (uuid4().hex, card["user_id"], card["program_slug"]))
-        return {"reward": card["reward"], "redeemed": True, "recorded_at": now}
+        queue_google_wallet_card(connection, card["id"])
+        return {"reward": card["reward"], "redeemed": True, "recorded_at": now, "card_id": card["id"]}
 
 
 def cards_for(path, user_id):
@@ -515,6 +534,65 @@ def replacement_card(path, user_id, archived_id):
             WHERE card.user_id = ? AND previous.id = ? AND card.archived_at IS NULL
         """, (user_id, archived_id)).fetchone()
         return dict(row) if row else None
+
+
+def queue_google_wallet_card(connection, card_id):
+    connection.execute("""
+        UPDATE google_wallet_passes SET revision = revision + 1
+        WHERE (user_id, program_slug) = (SELECT user_id, program_slug FROM loyalty_cards WHERE id = ?)
+    """, (card_id,))
+
+
+def track_google_wallet_card(path, user_id, card_id):
+    # Keep one installed pass per membership, including after a reward starts a fresh cycle.
+    with database(path) as connection:
+        return connection.execute("""
+            INSERT INTO google_wallet_passes (user_id, program_slug)
+            SELECT user_id, program_slug FROM loyalty_cards
+            WHERE id = ? AND user_id = ? AND archived_at IS NULL
+            ON CONFLICT (user_id, program_slug) DO UPDATE SET revision = revision + 1
+        """, (card_id, user_id)).rowcount == 1
+
+
+def pending_google_wallet_cards(path, limit):
+    with database(path) as connection:
+        return [row["id"] for row in connection.execute("""
+            SELECT card.id
+            FROM google_wallet_passes AS wallet
+            JOIN loyalty_cards AS card USING (user_id, program_slug)
+            WHERE card.archived_at IS NULL AND wallet.synced_revision < wallet.revision AND wallet.sync_until <= ?
+            ORDER BY wallet.sync_until, card.id LIMIT ?
+        """, (time.time(), limit))]
+
+
+def claim_google_wallet_card(path, card_id):
+    with database(path) as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        now = time.time()
+        card = connection.execute(f"""
+            SELECT {CARD_FIELDS}, card.user_id, card.program_slug, program.name AS program_name, wallet.revision
+            {CARD_TABLES}
+            JOIN google_wallet_passes AS wallet ON wallet.user_id = card.user_id AND wallet.program_slug = card.program_slug
+            JOIN loyalty_cards AS source ON source.user_id = card.user_id AND source.program_slug = card.program_slug
+            WHERE source.id = ? AND card.archived_at IS NULL AND wallet.synced_revision < wallet.revision
+                AND wallet.sync_until <= ?
+        """, (card_id, now)).fetchone()
+        if card is None:
+            return None
+        sync_until = now + 60
+        connection.execute("""
+            UPDATE google_wallet_passes SET sync_until = ? WHERE user_id = ? AND program_slug = ?
+        """, (sync_until, card["user_id"], card["program_slug"]))
+        return {**card, "sync_until": sync_until}
+
+
+def finish_google_wallet_sync(path, card, *, synced):
+    with database(path) as connection:
+        connection.execute("""
+            UPDATE google_wallet_passes SET synced_revision = coalesce(?, synced_revision), sync_until = ?
+            WHERE user_id = ? AND program_slug = ? AND sync_until = ?
+        """, (card["revision"] if synced else None, time.time(),
+              card["user_id"], card["program_slug"], card["sync_until"]))
 
 
 def rewards_given(path, merchant_id, start, end):

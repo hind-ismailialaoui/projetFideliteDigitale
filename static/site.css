@@ -758,15 +758,18 @@
 }
 
 .pro-card-previews {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
-  justify-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: flex-start;
   gap: 1.5rem 1rem;
   margin-top: 1.5rem;
 }
 
 .pro-card-previews > section {
-  width: min(100%, 22rem);
+  flex: 1 1 17rem;
+  min-width: 0;
+  max-width: min(100%, 22rem);
 }
 
 .pro-card-previews h3 {
@@ -783,6 +786,99 @@
 .pro-card-previews .loyalty-member-qr {
   padding-inline: 0.65rem;
   background: var(--site-white);
+}
+
+.google-wallet-preview {
+  overflow: hidden;
+  border-radius: 0.85rem;
+  background: var(--card-background);
+  color: var(--card-foreground);
+}
+
+.google-wallet-preview-brand {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 1.05rem 1rem 0.9rem;
+}
+
+.google-wallet-preview-brand span:not(.google-wallet-preview-logo) {
+  display: block;
+  font-size: 0.72rem;
+}
+
+.google-wallet-preview-brand strong {
+  display: block;
+  font-size: 1.1rem;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.google-wallet-preview-logo {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 2.45rem;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: #fff;
+}
+
+.google-wallet-preview-logo img {
+  width: 70%;
+  height: 70%;
+  object-fit: contain;
+}
+
+.google-wallet-preview-fields {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.8rem;
+  margin: 0;
+  padding: 0.3rem 1rem 1rem;
+}
+
+.google-wallet-preview-fields div {
+  min-width: 0;
+}
+
+.google-wallet-preview-fields dt,
+.google-wallet-preview-qr figcaption {
+  font-size: 0.75rem;
+}
+
+.google-wallet-preview-fields dd {
+  margin: 0.2rem 0 0;
+  font-size: 0.95rem;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.google-wallet-preview-fields div + div {
+  text-align: right;
+}
+
+.google-wallet-preview-qr {
+  display: grid;
+  justify-items: center;
+  gap: 0.3rem;
+  width: fit-content;
+  margin: 0 auto 1.05rem;
+  padding: 0.7rem 0.85rem;
+  border-radius: 0.6rem;
+  background: #fff;
+  color: #141414;
+}
+
+.google-wallet-preview-banner {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1032 / 812;
+  object-fit: cover;
+}
+
+.google-wallet-preview [hidden] {
+  display: none;
 }
 
 .wallet-card-native-preview {

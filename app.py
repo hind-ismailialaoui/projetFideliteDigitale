@@ -29,6 +29,7 @@ import auth_sessions
 import card_design
 import email_verification
 import business_registry
+import google_wallet
 import insights
 import loyalty
 import wallet_pass
@@ -55,6 +56,9 @@ app.config.update(
     WALLET_PASS_CERTIFICATE=os.environ.get("WALLET_PASS_CERTIFICATE"),
     WALLET_PASS_PASSWORD=os.environ.get("WALLET_PASS_PASSWORD"),
     WALLET_WWDR_CERTIFICATE=os.environ.get("WALLET_WWDR_CERTIFICATE"),
+    WALLET_GOOGLE_ISSUER_ID=os.environ.get("WALLET_GOOGLE_ISSUER_ID", "").strip(),
+    WALLET_GOOGLE_SERVICE_ACCOUNT_FILE=os.environ.get("WALLET_GOOGLE_SERVICE_ACCOUNT_FILE"),
+    WALLET_GOOGLE_CUSTOMERS_ENABLED=os.environ.get("WALLET_GOOGLE_CUSTOMERS_ENABLED") == "true",
 )
 
 
@@ -273,6 +277,7 @@ def pro_dashboard():
     page = {"program": program, "profile": profile, "ready": ready, "qr_url": url_for("pro_qr"),
             "download_url": url_for("pro_qr", download=1), "settings": settings,
             "max_stamp_goal": loyalty.MAX_STAMP_GOAL, "wallet_ready": wallet_pass.configured(app.config),
+            "google_wallet_ready": google_wallet.configured(app.config),
             "image_limit_mb": card_design.IMAGE_LIMIT_MB}
     if request.method == "GET":
         return render_template("pro.html", **page)
@@ -384,6 +389,7 @@ def pro_stamp():
         result = loyalty.redeem_reward(path, user.id, payload)
         if result is None:
             return jsonify(error="Scan a reward QR code for your loyalty program."), 404
+        sync_google_wallet_after_scan(result.pop("card_id"))
         return jsonify(kind="reward", **result)
     scan_id = request.form.get("scan_id", "")
     if not re.fullmatch(r"[0-9a-f]{32}", scan_id):
@@ -391,6 +397,7 @@ def pro_stamp():
     card = loyalty.stamp_member_card(path, user.id, payload, scan_id)
     if card is None:
         return jsonify(error="Scan a customer card for your loyalty program."), 404
+    sync_google_wallet_after_scan(card["id"])
     return jsonify(stamps=card["stamps"], stamp_goal=card["stamp_goal"], added=card["added"])
 
 
@@ -431,6 +438,26 @@ def pro_wallet_test():
         abort(404)
     serial = "preview-" + hashlib.sha256(program["code"].encode()).hexdigest()[:32]
     return wallet_response({**program, "id": serial}, test=True)
+
+
+@app.post("/pro/google-wallet-test")
+def pro_google_wallet_test():
+    user = authenticated_user(pro=True)
+    if not user:
+        return redirect(url_for("pro_login"), code=303)
+    if not google_wallet.configured(app.config):
+        abort(404)
+    program = loyalty.merchant_program(app.config["LOYALTY_DB"], user.id)
+    if program is None:
+        abort(404)
+    card = {**program, "id": "test", "program_code": program["code"], "program_name": program["name"]}
+    try:
+        with httpx.Client(timeout=5) as http:
+            wallet = google_wallet.GoogleWallet(app.config, http)
+            return google_wallet_redirect(wallet, wallet.sync_card(card, google_wallet_images(card), test=True))
+    except google_wallet.GoogleWalletError as error:
+        app.logger.warning("Google Wallet test pass unavailable: %s", error)
+        abort(503, description="Google Wallet couldn’t prepare this test pass. Try again shortly.")
 
 
 @app.get("/preview/pro")
@@ -482,7 +509,11 @@ def loyalty_artwork(code, kind, version):
     artwork = loyalty.program_artwork(app.config["LOYALTY_DB"], code)
     if artwork.get(f"{kind}_version") != version or not artwork.get(kind):
         abort(404)
-    return send_file(BytesIO(artwork[kind]), mimetype="image/png", max_age=3600, etag=version)
+    data = artwork[kind]
+    if request.args.get("wallet") == "google":
+        data = google_wallet.prepare_image(data, kind)
+        version = f"google-{version}"
+    return send_file(BytesIO(data), mimetype="image/png", max_age=3600, etag=version)
 
 
 def with_card_urls(card):
@@ -495,6 +526,9 @@ def with_card_urls(card):
     card["reward_qr_url"] = url_for("loyalty_reward_qr", card_id=card_id) if reward_ready else None
     card["wallet_url"] = (
         url_for("loyalty_wallet", card_id=card_id) if not archived and wallet_pass.configured(app.config) else None
+    )
+    card["google_wallet_url"] = (
+        url_for("loyalty_google_wallet", card_id=card_id) if not archived and google_wallet_customers_enabled() else None
     )
     return card
 
@@ -571,6 +605,104 @@ def loyalty_wallet(card_id):
     if card is None or card["archived_at"]:
         abort(404)
     return wallet_response(card)
+
+
+@app.post("/loyalty/cards/<uuid:card_id>/google-wallet")
+def loyalty_google_wallet(card_id):
+    if not google_wallet_customers_enabled():
+        abort(404)
+    user = authenticated_user()
+    if not user:
+        return redirect(url_for("login"), code=303)
+    path = app.config["LOYALTY_DB"]
+    if not loyalty.track_google_wallet_card(path, user.id, card_id.hex):
+        abort(404)
+    try:
+        with httpx.Client(timeout=5) as http:
+            wallet = google_wallet.GoogleWallet(app.config, http)
+            pass_ids = sync_google_wallet_card(card_id.hex, wallet.sync_card)
+            if pass_ids is None:
+                abort(503, description="Your Google Wallet pass is being updated. Try again shortly.")
+            return google_wallet_redirect(wallet, pass_ids)
+    except google_wallet.GoogleWalletError as error:
+        app.logger.warning("Google Wallet pass unavailable: %s", error)
+        abort(503, description="Google Wallet couldn’t prepare your pass. Try again shortly.")
+
+
+def google_wallet_customers_enabled():
+    return app.config["WALLET_GOOGLE_CUSTOMERS_ENABLED"] and google_wallet.configured(app.config)
+
+
+def google_wallet_redirect(wallet, pass_ids):
+    response = redirect(wallet.save_link(*pass_ids), code=303)
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
+
+
+def google_wallet_images(card):
+    origin = google_wallet.public_origin(app.config)
+    images = {"logo": origin + url_for("static", filename="wallet/google-wallet-logo.png"), "banner": None}
+    for kind in card_design.ARTWORK_SIZES:
+        if version := card.get(f"{kind}_version"):
+            images[kind] = origin + url_for("loyalty_artwork", code=card["program_code"], kind=kind,
+                                            version=version, wallet="google")
+    return images
+
+
+def sync_google_wallet_card(card_id, update):
+    path = app.config["LOYALTY_DB"]
+    card = loyalty.claim_google_wallet_card(path, card_id)
+    if card is None:
+        return None
+    pass_ids = None
+    try:
+        pass_ids = update(card, google_wallet_images(card))
+        return pass_ids
+    finally:
+        loyalty.finish_google_wallet_sync(path, card, synced=pass_ids is not None)
+
+
+def sync_google_wallet_after_scan(card_id):
+    if not google_wallet.configured(app.config):
+        return
+
+    def update(card, images):
+        with httpx.Client(timeout=2) as http:
+            return google_wallet.GoogleWallet(app.config, http).sync_card(card, images)
+
+    try:
+        sync_google_wallet_card(card_id, update)
+    except (google_wallet.GoogleWalletError, sqlite3.Error) as error:
+        app.logger.warning("Google Wallet update queued for retry: %s", error)
+
+
+@app.cli.command("sync-google-wallet")
+@click.option("--limit", type=click.IntRange(1, 200), default=30, show_default=True)
+def sync_google_wallet(limit):
+    """Retry pending Google Wallet updates for customers who requested a pass."""
+    if not google_wallet.configured(app.config):
+        raise click.ClickException("Configure Google Wallet before running the sync.")
+    path = app.config["LOYALTY_DB"]
+    pending = loyalty.pending_google_wallet_cards(path, limit)
+    if not pending:
+        return
+    with app.test_request_context(), httpx.Client(timeout=5) as http:
+        try:
+            wallet = google_wallet.GoogleWallet(app.config, http)
+        except google_wallet.GoogleWalletError as error:
+            raise click.ClickException(str(error)) from error
+        synced = failed = 0
+        for card_id in pending:
+            try:
+                if sync_google_wallet_card(card_id, wallet.sync_card):
+                    synced += 1
+            except google_wallet.GoogleWalletError as error:
+                failed += 1
+                click.echo(str(error), err=True)
+        click.echo(f"Updated {synced} Google Wallet passes.")
+        if failed:
+            raise click.ClickException(f"{failed} passes remain queued for retry.")
 
 
 def wallet_response(card, *, test=False):

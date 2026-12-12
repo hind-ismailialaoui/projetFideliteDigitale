@@ -2,7 +2,8 @@
 {% set name = card.name | default('') %}
 {% set thumbnail = appearance.logo or appearance.banner %}
 <li data-card-id="{{ card.id }}"
-    data-wallet-url="{{ card.wallet_url or '' }}" data-qr-url="{{ card.qr_url or '' }}"
+    data-wallet-url="{{ card.wallet_url or '' }}" data-google-wallet-url="{{ card.google_wallet_url or '' }}"
+    data-qr-url="{{ card.qr_url or '' }}"
     data-reward-qr-url="{{ card.reward_qr_url or '' }}" data-details-url="{{ card.details_url or '' }}"
     data-archived-at="{{ card.archived_at or '' }}" data-reward="{{ card.reward }}"
     data-card-appearance="{{ appearance | tojson | forceescape }}"
