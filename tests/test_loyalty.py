@@ -90,6 +90,26 @@ class LoyaltyTests(unittest.TestCase):
             self.assertEqual(self.client.get(card['wallet_url']).status_code, 404)
             build.assert_called_once()
 
+    def test_apple_wallet_uses_configured_badge_with_text_fallback(self):
+        self.sign_in('customer')
+        self.scan()
+        url = '/wallet/apple-wallet-badge.svg'
+        artwork = self.database.with_name('badge.svg')
+        svg = b'<svg xmlns="http://www.w3.org/2000/svg" width="120" height="40"/>'
+        artwork.write_bytes(svg)
+        with patch.dict(app.config, WALLET_APPLE_BADGE_FILE=None):
+            self.assertEqual(self.client.get(url).status_code, 404)
+            page = self.client.get('/home').data
+            self.assertIn(b'Add to Apple Wallet', page)
+            self.assertNotIn(url.encode(), page)
+        with patch.dict(app.config, WALLET_APPLE_BADGE_FILE=str(artwork)):
+            with self.client.get(url) as badge:
+                self.assertEqual(badge.mimetype, 'image/svg+xml')
+                self.assertEqual(badge.data, svg)
+            self.assertIn(b'src="' + url.encode() + b'" alt="Add to Apple Wallet"', self.client.get('/home').data)
+            with patch.dict(app.config, WALLET_PASS_CERTIFICATE=None):
+                self.assertEqual(self.client.get(url).status_code, 404)
+
     def test_member_qr_and_stamp_progress_are_private_and_scans_are_idempotent(self):
         loyalty.save_merchant_program(self.database, 'merchant', 'Bakery', 2, 'Coffee')
         program = loyalty.merchant_program(self.database, 'merchant')

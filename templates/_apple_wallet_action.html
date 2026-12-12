@@ -1,0 +1,11 @@
+{% set badge_url = apple_wallet_badge_url() %}
+<a class="apple-wallet-action{% if not badge_url %} loyalty-wallet-action{% endif %}"
+   {% if apple_wallet_test %}href="{{ url_for('pro_wallet_test') }}"{% else %}id="loyalty-wallet-link" hidden{% endif %}>
+  {% if badge_url %}
+  <img src="{{ badge_url }}" alt="Add to Apple Wallet">
+  {% elif apple_wallet_test %}
+  Test in Apple Wallet
+  {% else %}
+  Add to Apple Wallet
+  {% endif %}
+</a>

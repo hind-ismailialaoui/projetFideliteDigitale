@@ -65,7 +65,7 @@
         </figure>
         <button class="loyalty-wallet-action loyalty-new-cycle" type="button" hidden>Open new card</button>
         <div class="loyalty-wallet-actions" id="loyalty-wallet-actions" hidden>
-          <a class="loyalty-wallet-action" id="loyalty-wallet-link" hidden>Add to Apple Wallet</a>
+          {% include '_apple_wallet_action.html' %}
           <form id="loyalty-google-wallet" method="post" hidden>
             <input type="hidden" name="csrf_token" value="{{ session.csrf_token }}">
             {% include '_google_wallet_button.html' %}

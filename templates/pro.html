@@ -118,7 +118,7 @@
             {% if wallet_ready and not preview %}
             <div class="pro-wallet-test">
               {% if program %}
-              <a class="site-button" href="{{ url_for('pro_wallet_test') }}">Test in Apple Wallet</a>
+              {% with apple_wallet_test=true %}{% include '_apple_wallet_action.html' %}{% endwith %}
               <p>Open the signed test pass on an iPhone. It uses your last saved settings.</p>
               {% else %}
               <p>Save your card to download a signed pass for iPhone testing.</p>

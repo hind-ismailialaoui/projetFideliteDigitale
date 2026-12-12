@@ -56,6 +56,7 @@ app.config.update(
     WALLET_PASS_CERTIFICATE=os.environ.get("WALLET_PASS_CERTIFICATE"),
     WALLET_PASS_PASSWORD=os.environ.get("WALLET_PASS_PASSWORD"),
     WALLET_WWDR_CERTIFICATE=os.environ.get("WALLET_WWDR_CERTIFICATE"),
+    WALLET_APPLE_BADGE_FILE=os.environ.get("WALLET_APPLE_BADGE_FILE"),
     WALLET_GOOGLE_ISSUER_ID=os.environ.get("WALLET_GOOGLE_ISSUER_ID", "").strip(),
     WALLET_GOOGLE_SERVICE_ACCOUNT_FILE=os.environ.get("WALLET_GOOGLE_SERVICE_ACCOUNT_FILE"),
     WALLET_GOOGLE_CUSTOMERS_ENABLED=os.environ.get("WALLET_GOOGLE_CUSTOMERS_ENABLED") == "true",
@@ -605,6 +606,28 @@ def loyalty_wallet(card_id):
     if card is None or card["archived_at"]:
         abort(404)
     return wallet_response(card)
+
+
+def apple_wallet_badge_path():
+    configured_badge = app.config["WALLET_APPLE_BADGE_FILE"]
+    if configured_badge and wallet_pass.configured(app.config):
+        path = Path(configured_badge).expanduser().resolve()
+        if path.is_file():
+            return path
+    return None
+
+
+@app.template_global()
+def apple_wallet_badge_url():
+    return url_for("apple_wallet_badge") if apple_wallet_badge_path() else None
+
+
+@app.get("/wallet/apple-wallet-badge.svg")
+def apple_wallet_badge():
+    path = apple_wallet_badge_path()
+    if path is None:
+        abort(404)
+    return send_file(path, mimetype="image/svg+xml", max_age=3600)
 
 
 @app.post("/loyalty/cards/<uuid:card_id>/google-wallet")

@@ -212,6 +212,10 @@ with a test serial number. Open the pass on your iPhone, or download it on your
 Mac and transfer the file to your iPhone. The native Wallet UI renders the pass.
 Customers can use **Add to Apple Wallet** on their own SOGRA card. SOGRA signs a
 pass for each membership, using the colors, logo and banner saved by the merchant.
+To display the official badge in Pro and on the customer card, obtain the
+English SVG under Apple's [Wallet badge guidelines](https://developer.apple.com/wallet/add-to-apple-wallet-guidelines/)
+through the Apple Developer account. Set `WALLET_APPLE_BADGE_FILE` to that file
+on the server. The add action uses a text label when the badge file is absent.
 
 ### Native Google Wallet
 
