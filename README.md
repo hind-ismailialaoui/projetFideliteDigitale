@@ -100,7 +100,9 @@ provider settings. The function only reports whether the caller has a password.
 Home lists active cards by name from A to Z. Each entry shows the saved shop
 logo in a round thumbnail and the stamp progress. Select **View my card** to
 open the full Web card design and its QR. Use the close button to return to the
-list. Configured Wallet actions appear below the QR on active cards.
+list. On an iPhone or Android device, the matching Wallet action appears below
+the QR when that service is enabled. Desktop and unrecognized devices show all
+enabled Wallet actions.
 Tap **+** to open the rear camera or choose a QR image. A recognized
 SOGRA code adds the card to the signed-in account and opens its confirmation.
 The printable shop QR opens the shop's loyalty card from the phone's Camera

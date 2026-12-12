@@ -64,6 +64,8 @@ details.
   archived entries a light gray background. Label the action **View my card**
   and open the merchant's full Web card design with a close button and a QR for
   active cards.
+- On customer cards, show the matching Wallet action on recognized iPhones
+  and Android devices. Show all enabled actions on other devices.
 - For UI changes, show a local preview and check both desktop and narrow mobile
   widths. The owner has reviewed visual changes locally before asking to publish
   them. GitHub and alwaysdata are separate steps.

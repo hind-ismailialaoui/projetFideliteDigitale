@@ -24,6 +24,8 @@ const empty = document.querySelector('#loyalty-empty');
 const rowTemplate = document.querySelector('#loyalty-card-row-template');
 const cards = new Map(Array.from(document.querySelectorAll('[data-card-id]'), row => [row.dataset.cardId, row]));
 const compareNames = new Intl.Collator('fr', { sensitivity: 'base', numeric: true }).compare;
+const isAndroid = navigator.userAgentData?.platform === 'Android' || /\bAndroid\b/i.test(navigator.userAgent);
+const isIPhone = !isAndroid && /\biPhone\b/i.test(navigator.userAgent);
 let selectedCard;
 let refreshTimer;
 let nextCard;
@@ -64,18 +66,20 @@ function displayDetails(card) {
     memberImage.removeAttribute('src');
   }
   memberQr.hidden = !qrUrl;
-  if (card.wallet_url) {
-    wallet.href = card.wallet_url;
+  const appleWalletUrl = !isAndroid && card.wallet_url;
+  const googleWalletUrl = !isIPhone && card.google_wallet_url;
+  if (appleWalletUrl) {
+    wallet.href = appleWalletUrl;
   } else {
     wallet.removeAttribute('href');
   }
-  wallet.hidden = !card.wallet_url;
-  if (card.google_wallet_url) {
-    googleWallet.action = card.google_wallet_url;
+  wallet.hidden = !appleWalletUrl;
+  if (googleWalletUrl) {
+    googleWallet.action = googleWalletUrl;
   } else {
     googleWallet.removeAttribute('action');
   }
-  googleWallet.hidden = !card.google_wallet_url;
+  googleWallet.hidden = !googleWalletUrl;
   walletActions.hidden = wallet.hidden && googleWallet.hidden;
 }
 
@@ -164,7 +168,7 @@ function displayCard(card) {
   row.querySelector('.loyalty-card-count').textContent = card.archived_at ? 'Collected'
     : card.reward_qr_url ? 'Reward ready' : `${card.stamps} of ${card.stamp_goal} stamps`;
   row.dataset.walletUrl = card.wallet_url || '';
-  row.dataset.card.google_wallet_url = card.google_wallet_url || '';
+  row.dataset.googleWalletUrl = card.google_wallet_url || '';
   row.dataset.detailsUrl = card.details_url || '';
   row.dataset.qrUrl = card.qr_url || '';
   row.dataset.rewardQrUrl = card.reward_qr_url || '';
@@ -199,7 +203,7 @@ function readCardRow(row) {
     stamps: Number(row.dataset.stamps),
     reward: row.dataset.reward,
     wallet_url: row.dataset.walletUrl,
-    google_wallet_url: row.dataset.card.google_wallet_url,
+    google_wallet_url: row.dataset.googleWalletUrl,
     details_url: row.dataset.detailsUrl,
     qr_url: row.dataset.qrUrl,
     reward_qr_url: row.dataset.rewardQrUrl,
