@@ -1,7 +1,7 @@
 # SOGRA
 
 SOGRA is a Flask app for digital loyalty cards. Customers collect stamps and
-rewards from shop QR codes. Merchants configure their program, scan cards and
+rewards from shop QR codes. Merchants manage loyalty offers, scan cards and
 view activity in SOGRA Pro.
 
 Start with [AGENTS.md](AGENTS.md) for the product decisions, visual direction
@@ -103,25 +103,32 @@ open the full Web card design and its QR. Use the close button to return to the
 list. On an iPhone or Android device, the matching Wallet action appears below
 the QR when that service is enabled. Desktop and unrecognized devices show all
 enabled Wallet actions.
-Tap **+** to open the rear camera or choose a QR image. A recognized
-SOGRA code adds the card to the signed-in account and opens its confirmation.
-The printable shop QR opens the shop's loyalty card from the phone's Camera
-app when the customer is signed in. If this is their first visit to the shop,
-SOGRA creates their card and opens it. A signed-out customer can continue with
-Google or use the email form. SOGRA resumes the scanned card after sign-in and
-first-time profile setup.
-Previously printed SOGRA codes still work in the in-app scanner.
-Scanning the same program again opens the existing card. Each card includes
-a customer QR and displays the saved stamp count. While a card is open, it
+Tap **+** to open the rear camera or choose a QR image. The shop's permanent QR
+works in the phone's Camera app and the SOGRA scanner. It opens the available
+offer directly when there is one. When there are several, the customer sees
+each offer's name, stamp goal and reward and chooses a card. A newly relaunched
+offer asks for an explicit choice even when it is the only offer available.
+Customers can hold several cards from the same shop and collect stamps separately
+on each one.
+A signed-out customer can continue with Google or use the email form. SOGRA
+resumes the selected offer after sign-in and first-time profile setup.
+Scanning the same offer again opens the existing card. Customers can access
+cards they already have even after an offer closes to new sign-ups. Each card
+includes a customer QR and displays the saved stamp count. While a card is open, it
 checks for new stamps automatically. At the target, the card shows the earned
 reward and a dedicated redemption QR. After the reward is recorded in Pro,
-the original card moves to **Archived cards** and a fresh card starts at zero.
+the original card moves to **Archived cards**. A fresh card starts at zero
+while the offer is open for sign-ups.
+Timed offers display the last day to collect stamps and the last day to claim
+rewards. An unfinished card goes to **Archived cards** when stamp collection
+ends. A customer who has earned their reward keeps the redemption QR until the
+claim deadline. Expired cards are marked **Offer ended** with their stamp count.
 Archived entries show the saved shop logo in a round thumbnail on a light gray
-row. The archived card keeps its earned reward, stamp progress and the design
-saved at redemption, including its colors, logo and banner. When upgrading an
+row. The archived card keeps its reward, stamp progress and the design
+saved at redemption or expiry, including its colors, logo and banner. When upgrading an
 older database, SOGRA saves the design available at the time of upgrade for
 cards already archived.
-From an archived card, **Open new card** opens the current card at the top.
+When a current card exists, **Open new card** in the archive opens it at the top.
 On shorter screens, the close button stays visible while you scroll to the QR.
 The customer QR is stable for an active card. The next card gets a new QR.
 The camera requires HTTPS or a local loopback address. Camera frames and
@@ -142,8 +149,12 @@ shop’s 14-digit French SIRET and continue with Google or a professional email
 and password. SOGRA looks up the establishment before creating the workspace.
 If you already have an active Pro session, you can register the shop with
 your verified email and SIRET. Returning merchants can log in with Google or
-their email and password. Under **My card**, the merchant can
-edit the suggested card title, choose 1–20 stamp spaces and add an optional reward.
+their email and password. Under **Loyalty cards** at `/pro/cards`, merchants can
+create and manage several cards for the same shop. Each card has its own title,
+1–20 stamp spaces and an optional reward. A card's name and appearance can be
+edited after customers start using it. The stamp goal and reward are fixed
+from the first customer sign-up, including cards with zero stamps. Create a
+separate offer for a new stamp goal or reward.
 Merchants can set the card and stamp colors and upload a logo and banner.
 The Web, Apple Wallet and Google Wallet previews update together as they edit
 and let them check empty, partially stamped and completed cards. The editor
@@ -155,34 +166,78 @@ The Google Wallet preview uses the loyalty pass's logo, card color, numerical
 stamp count, reward, QR and optional hero image. Google Wallet renders those
 fields on the device. Stamp color applies to the graphical stamps on Web and
 Apple Wallet.
-SOGRA stores images as PNGs and applies the saved design to existing customer
-cards. Creating the card generates the shop QR, available as a PNG. Saving
-settings later keeps the enrollment QR and customer card identifiers. Cards
-start with zero stamps.
+SOGRA stores images as PNGs and applies the saved design to active customer
+cards. Creating the first card opens **Loyalty cards**, where the merchant can
+view and download the permanent **checkout QR code** as a PNG. Creating,
+editing and closing offers keeps the same checkout QR and customer card
+identifiers. Existing printed checkout QRs keep their URL. After an upgrade,
+the first card's URL becomes the shop's shared enrollment entry.
+
+**Last day to join** schedules the end of sign-ups. **Close card** closes
+sign-ups immediately from the list or editor. A closed offer opens with
+**View card** and keeps its settings. Customers who already own the card
+follow its original dates. Redeeming while sign-ups are closed archives the
+customer's card and ends that cycle.
+
+**Reactivate card** on a closed offer opens the editor with a copy of the
+title, stamp goal, reward and artwork. The dates start blank so the merchant
+can set a new schedule. **Publish card** creates a separate offer on the
+same checkout QR. Customers can open their original card or choose the new
+offer and start at zero stamps.
+
+For a timed offer, set **Last day to collect stamps** and a later **Last day to
+claim rewards** together. Both include the whole day in Paris time. The stamp
+deadline closes sign-ups and archives unfinished cards. Customers who already
+earned a reward can claim it through the later date. A passed deadline is fixed.
+Offers without those dates let customers with an existing card finish at their
+own pace after sign-ups close.
 
 **Settings** on the Pro dashboard shows the registered business details and
 lets the merchant request a new sign-in email. Follow the confirmation links
 from Supabase in the same browser. The verified email updates on the original
-account, which keeps its program, QR code and loyalty history.
+account, which keeps its offers, QR code and loyalty history.
+
+### Offer reminders
+
+Run `python -m flask --app app maintain-offers` regularly to archive ended
+cards and queue updates to saved Google Wallet passes. Customer and Pro requests
+also apply the deadlines while the scheduled task catches up. For alwaysdata,
+run it from `/home/sogra/sogra` with its virtual environment.
+
+Add `--send-notices` to enable email reminders. The job contacts customers with
+an existing card during the seven days before their relevant deadline. It uses
+the stamp date for unfinished cards and the claim date for earned rewards. Each
+customer receives one reminder per offer, action and date schedule. The job
+looks up the latest verified sign-in address with the existing server-only
+`SUPABASE_SECRET_KEY` and sends through `SENDGRID_API_KEY` and `EMAIL_FROM`.
+[Supabase user lookup](https://supabase.com/docs/reference/python/auth-admin-getuserbyid) · [SendGrid Mail Send](https://www.twilio.com/docs/sendgrid/api-reference/mail-send/mail-send)
+
+### Merchant Insights
 
 After saving the card, tap **Scan** on the Pro dashboard and scan the QR
-shown on the customer's card. Each scan adds one stamp to a card in that
-merchant's program. Repeating the same request counts once, and the card
-stops accepting stamps when it reaches the target. Scan the reward QR from
+shown on the customer's card. Each scan identifies the offer by that QR and
+shows its name with the stamp count or reward. Repeating the same request counts
+once, and the card stops accepting stamps when it reaches the target. Scan the reward QR from
 the same button when handing over the reward. **Insights** on the Pro dashboard
-shows stamp activity, recorded redemptions and totals by reward for the last
-7, 30 or 90 days, using Paris time. It compares with the preceding period
-when there is recorded activity. Repeating a reward scan shows the existing record.
+shows shop-wide stamp activity and recorded redemptions for the last 7, 30 or
+90 days, using Paris time. It compares with the preceding period when there is
+recorded activity. Returning customers have collected stamps on at least two
+different days at the shop, including activity before the selected period.
 
-The earned reward is saved in `loyalty_rewards`. The time recorded in
-`loyalty_cards.archived_at` marks its redemption. Previously completed test
-cards keep their stamps and can now claim a reward. New stamps are dated in
-`loyalty_stamps.stamped_at` in UTC. The **Insights** page shows dated stamps
-for the selected period in Paris time. Older stamps retain an unknown date.
+The **Loyalty cards** section shows how many unique customers currently hold each
+offer, out of all customers who have ever held a card from the shop. It also shows
+historical enrollment, cards with stamps still in progress, earned rewards to
+claim, and stamps and claims during the selected period. The last recorded visit
+is the latest dated stamp or redemption for that offer across all periods.
 
-Each account can set up one program. SOGRA links the program to the verified
-Supabase account ID in the `merchant_programs` table of the loyalty SQLite
-database. The same QR can be downloaded again and scanned by multiple customers.
+The earned reward is saved in `loyalty_rewards`. `loyalty_cards.archived_at`
+records redemption or expiry, and `archive_reason` distinguishes them. Only
+redemptions count as rewards claimed. Older stamps retain an unknown date.
+New stamps are dated in `loyalty_stamps.stamped_at` in UTC.
+
+SOGRA links each offer to the verified Supabase account ID in `merchant_programs`
+in the loyalty SQLite database. The database migration retains the first program
+as the checkout QR entry and keeps existing memberships, stamps and rewards.
 SOGRA checks the exact SIRET with the [French business search API](https://recherche-entreprises.api.gouv.fr/docs/)
 and requires an active establishment listed in the public register for new Pro registrations.
 The contact email, SIRET and selected registry details are saved in the private
@@ -190,8 +245,9 @@ The contact email, SIRET and selected registry details are saved in the private
 checks the establishment’s existence and status. Merchants with an existing QR can complete
 their business details from the dashboard and keep using the same QR.
 Set `PRO_CONTACT_EMAIL` to show a public contact link on the site and Pro sign-in.
-In debug mode, `/preview/pro?setup=1` shows the start of Pro setup, and `/preview/pro`
-shows a demo QR that works in `/preview/home`.
+In debug mode, `/preview/pro?setup=1` shows the start of Pro setup and
+`/preview/pro` opens the card design editor. The demo enrollment QR is available
+in the scanner on `/preview/home`.
 
 ### Native Apple Wallet
 
@@ -214,6 +270,7 @@ with a test serial number. Open the pass on your iPhone, or download it on your
 Mac and transfer the file to your iPhone. The native Wallet UI renders the pass.
 Customers can use **Add to Apple Wallet** on their own SOGRA card. SOGRA signs a
 pass for each membership, using the colors, logo and banner saved by the merchant.
+Timed offers show both deadlines in the pass details at download.
 To display the official badge in Pro and on the customer card, obtain the
 English SVG under Apple's [Wallet badge guidelines](https://developer.apple.com/wallet/add-to-apple-wallet-guidelines/)
 through the Apple Developer account. Set `WALLET_APPLE_BADGE_FILE` to that file
@@ -224,8 +281,11 @@ on the server. The add action uses a text label when the badge file is absent.
 Google Wallet uses a loyalty class for each shop program and a saved pass for
 each customer membership. **Add to Google Wallet** opens the official save
 flow. The pass uses the current stamp or reward QR. When a reward is redeemed,
-the pass updates to the fresh cycle and the completed card stays in the SOGRA
-archive. Pro can issue a test pass from the saved design with a sample QR.
+the completed card stays in the SOGRA archive. An open offer updates the pass
+to the fresh cycle. If sign-ups are closed, the pass expires after the final
+redemption. Timed offers display their deadlines in the pass details and expire
+when the card moves to the archive. Pro can issue a test pass for the selected offer's saved design
+with a sample QR.
 
 1. Create a Google Wallet issuer in the [Google Pay & Wallet Console](https://pay.google.com/business/console/).
    Complete its business profile and note the issuer ID.
@@ -267,7 +327,7 @@ these routes return 404.
 | `/preview/home?stack=1` | Customer home with four sample cards |
 | `/preview/account` | Customer Settings |
 | `/preview/account?pro=1` | Pro Settings |
-| `/preview/pro` | Pro card editor with Web, Apple Wallet and Google Wallet previews and a demo QR |
+| `/preview/pro` | Pro card editor with Web, Apple Wallet and Google Wallet previews |
 | `/preview/pro?setup=1` | Pro setup |
 
 Run `python3 -m unittest discover -s tests -v`. The tests mock email delivery.

@@ -1,11 +1,10 @@
 from collections import Counter
 from datetime import datetime, timedelta, timezone
-from zoneinfo import ZoneInfo
 
 import loyalty
 
 
-SHOP_TIMEZONE = ZoneInfo("Europe/Paris")
+SHOP_TIMEZONE = loyalty.SHOP_TIMEZONE
 DAY = timedelta(days=1)
 DAY_RANGES = (90, 30, 7)
 
@@ -32,6 +31,21 @@ def summarize(stamps, records):
     members = {stamp["user_id"] for stamp in stamps}
     returning = {stamp["user_id"] for stamp in stamps if stamp["day"] > stamp["first_day"]}
     return len(members), len(returning), len(stamps), len(records)
+
+
+def summarize_offers(path, merchant_id, today, stamps, records):
+    offers = loyalty.offer_balances(path, merchant_id, today.isoformat())
+    totals = Counter(stamp["program_code"] for stamp in stamps)
+    customers = Counter(code for code, _user in {(stamp["program_code"], stamp["user_id"]) for stamp in stamps})
+    claims = Counter(record["program_code"] for record in records)
+    for offer in offers:
+        code = offer["code"]
+        offer.update(stamps=totals[code], stamped_customers=customers[code], claims=claims[code])
+        if offer["shop_members"]:
+            offer["share"] = round(100 * offer["holders"] / offer["shop_members"], 1)
+        if offer["last_visit"]:
+            offer["last_visit_label"] = local_time(offer["last_visit"]).strftime("%d %b %Y, %H:%M")
+    return offers
 
 
 def report(path, merchant_id, selected, period, today, *, days=None):
@@ -62,7 +76,7 @@ def report(path, merchant_id, selected, period, today, *, days=None):
     previous_stamps = [stamp for stamp in stamps if previous_first <= stamp["day"] < previous_end]
     previous_records = [record for record in records if previous_first <= record["day"] < previous_end]
 
-    labels = ("Active customers", "Returning customers", "Stamps recorded", "Offers given")
+    labels = ("Active customers", "Returning customers", "Stamps recorded", "Rewards claimed")
     current = summarize(current_stamps, current_records)
     previous = summarize(previous_stamps, previous_records)
     metrics = [{"label": label, "value": count, "difference": count - earlier}
@@ -85,4 +99,5 @@ def report(path, merchant_id, selected, period, today, *, days=None):
         bars=bars, activity_label=activity_label, chart_max=max(1, max((bar["count"] for bar in bars), default=0)),
         records=current_records, counts=counts.most_common(),
         stamps=current_stamps[:50], stamp_total=len(current_stamps),
+        offers=summarize_offers(path, merchant_id, today, current_stamps, current_records),
     )

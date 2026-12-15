@@ -29,10 +29,28 @@ details.
   entry to **Register** for another account.
 - Customers must provide a preferred name and select a city of residence when
   setting up their profile or saving edits in Settings.
-- Keep shop enrollment QR codes stable across design edits. Stamp scans and reward
-  redemptions are scoped to the merchant and idempotent on retry. A redeemed card
-  keeps its earned reward and the design saved at redemption. The customer gets
-  a fresh card at zero stamps.
+- A merchant can run several named loyalty offers. Keep one permanent checkout
+  QR per shop across offer creation, edits and closures, including for QR codes
+  already printed. Display and download it from **Loyalty cards**. Open the
+  sole eligible card directly or let the customer choose when several are
+  available. Ask the customer to join a relaunched offer explicitly, even when
+  it is the only available option. Keep the chosen offer through sign-in.
+- Lock an offer's stamp goal and reward as soon as the first customer joins,
+  including at zero stamps. New terms belong to a separate offer. Merchants
+  can edit titles and artwork on current offers.
+- Closed offers are read-only in Pro. From **View card**, **Reactivate card**
+  prepares an unpublished copy with blank dates, a separate offer after
+  publication and the same shop QR. Existing memberships stay with their
+  original offer and its dates.
+- Stamp scans and reward redemptions are scoped to the merchant and idempotent
+  on retry. Sign-ups can close separately from collecting stamps and claiming
+  rewards. Dates include the whole day in Paris time. Archive unfinished cards
+  at the stamp deadline and unclaimed rewards at the later claim deadline.
+  Preserve the stamps and design and distinguish expiry from redemption. A new
+  cycle starts at zero while sign-ups are open.
+- Insights report the share of unique shop loyalty customers who currently
+  hold each offer, offer activity for the selected period and its latest stamp
+  or redemption. Use recorded activity for visits and reward counts.
 
 ## Visual direction
 

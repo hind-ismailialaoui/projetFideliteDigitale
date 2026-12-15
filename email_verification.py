@@ -38,6 +38,15 @@ def code_digest(secret, user_id, email, salt, code):
 
 
 def send_email(email, code, purpose="verification"):
+    kind = "account recovery" if purpose == "recovery" else "verification"
+    subject = "Recover your SOGRA account" if purpose == "recovery" else "Verify your SOGRA recovery email"
+    body = (f"Your SOGRA {kind} code is: {code}"
+            "\n\nThis code expires in 10 minutes. Do not share it."
+            "\nIf you did not request this code, ignore this email.")
+    send_message(email, subject, body)
+
+
+def send_message(email, subject, body):
     key = os.environ.get("SENDGRID_API_KEY")
     sender = os.environ.get("EMAIL_FROM")
     if not key or not sender:
@@ -48,11 +57,8 @@ def send_email(email, code, purpose="verification"):
         }, json={
             "personalizations": [{"to": [{"email": email}]}],
             "from": {"email": sender, "name": "SOGRA"},
-            "subject": "Recover your SOGRA account" if purpose == "recovery" else "Verify your SOGRA recovery email",
-            "content": [{"type": "text/plain", "value":
-                "Your SOGRA " + ("account recovery" if purpose == "recovery" else "verification") + " code is: " + code +
-                "\n\nThis code expires in 10 minutes. Do not share it."
-                "\nIf you did not request this code, ignore this email."}],
+            "subject": subject,
+            "content": [{"type": "text/plain", "value": body}],
             "tracking_settings": {
                 "click_tracking": {"enable": False, "enable_text": False},
                 "open_tracking": {"enable": False},

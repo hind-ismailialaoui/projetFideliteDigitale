@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SOGRA — {{ shop.name }}</title>
+  {% include '_favicon.html' %}
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='site.css') }}">
+</head>
+<body class="sogra-site sogra-shop">
+  {% include '_customer_header.html' %}
+  <main class="welcome-page shop-offers">
+    <h1>{{ shop.name }}</h1>
+    {% if shop.offers %}
+    <p class="shop-offers-intro">Choose a loyalty card.</p>
+    <ul class="offer-list" aria-label="Loyalty cards">
+      {% for offer in shop.offers %}
+      <li class="offer-row{% if offer.enrollment_closed %} offer-row-closed{% endif %}">
+        {% include '_offer_summary.html' %}
+        <a class="site-button offer-button" href="{{ url_for('join_offer', code=offer.code, mode=mode) }}"
+           aria-label="{{ 'View' if offer.enrolled else 'Join new offer' if offer.relaunched else 'Choose' }} {{ offer.name }}">{{ 'View card' if offer.enrolled else 'Join new offer' if offer.relaunched else 'Choose card' }}</a>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="offer-empty">This shop has no cards open for sign-up.</p>
+    {% endif %}
+    <a class="pro-back shop-offers-back" href="{{ url_for('home' if signed_in else 'login') }}">{{ 'Back to your cards' if signed_in else 'Log in to view your cards' }}</a>
+  </main>
+</body>
+</html>

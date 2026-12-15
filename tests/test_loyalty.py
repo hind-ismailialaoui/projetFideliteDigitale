@@ -146,14 +146,14 @@ class LoyaltyTests(unittest.TestCase):
         self.assertEqual(stamp(scan_id='invalid').status_code, 400)
         self.assertEqual(stamp(payload=shop_qr).status_code, 404)
         attempt = uuid4().hex
-        self.assertEqual(stamp(scan_id=attempt).json, {'stamps': 1, 'stamp_goal': 2, 'added': True})
-        self.assertEqual(stamp(scan_id=attempt).json, {'stamps': 1, 'stamp_goal': 2, 'added': False})
+        self.assertEqual(stamp(scan_id=attempt).json, {'stamps': 1, 'stamp_goal': 2, 'added': True, 'card_name': 'Bakery'})
+        self.assertEqual(stamp(scan_id=attempt).json, {'stamps': 1, 'stamp_goal': 2, 'added': False, 'card_name': 'Bakery'})
         with ThreadPoolExecutor(max_workers=4) as scans:
             remaining = list(scans.map(lambda scan_id: loyalty.stamp_member_card(
                 self.database, 'merchant', member_code, scan_id,
             ), [uuid4().hex for _ in range(4)]))
         self.assertEqual(sum(result['added'] for result in remaining), 1)
-        self.assertEqual(stamp().json, {'stamps': 2, 'stamp_goal': 2, 'added': False})
+        self.assertEqual(stamp().json, {'stamps': 2, 'stamp_goal': 2, 'added': False, 'card_name': 'Bakery'})
         self.sign_in('customer')
         card_data = self.client.get(card['details_url'])
         self.assertEqual(card_data.headers['Cache-Control'], 'private, no-store')
@@ -180,9 +180,10 @@ class LoyaltyTests(unittest.TestCase):
         result = self.client.post('/pro/stamps', data={
             'csrf_token': 'token', 'qr': member_code, 'scan_id': uuid4().hex,
         }).json
-        self.assertEqual(result, {'stamps': 1, 'stamp_goal': 1, 'added': True})
+        self.assertEqual(result, {'stamps': 1, 'stamp_goal': 1, 'added': True, 'card_name': 'Bakery'})
         self.assertEqual(self.client.get(reward_url).status_code, 404)
-        loyalty.save_merchant_program(self.database, 'merchant', 'New Bakery', 3, 'A free croissant')
+        with self.assertRaisesRegex(ValueError, 'A customer has joined'):
+            loyalty.save_merchant_program(self.database, 'merchant', 'New Bakery', 3, 'A free croissant')
 
         self.sign_in('customer')
         earned = self.client.get(card['details_url']).json
@@ -212,7 +213,7 @@ class LoyaltyTests(unittest.TestCase):
         self.assertEqual(first['kind'], 'reward')
         self.assertEqual(first['reward'], 'A free baguette')
         self.assertTrue(first['redeemed'])
-        loyalty.save_merchant_program(self.database, 'merchant', 'New Bakery', 3, 'A free croissant',
+        loyalty.save_merchant_program(self.database, 'merchant', 'New Bakery', 1, 'A free baguette',
                                       design={'background': '#d6e4bc', 'stamp_color': '#132e1d'},
                                       images={'logo': images['banner'], 'banner': None})
         second = claim().json
@@ -227,11 +228,11 @@ class LoyaltyTests(unittest.TestCase):
             history = self.client.get(f'/pro/rewards?period={period}&date={recorded_date}')
             self.assertIn(b'<tr><td>A free baguette</td><td>1</td></tr>', history.data)
             self.assertNotIn(b'A free croissant', history.data)
-            self.assertIn(b'No offers given', self.client.get(
+            self.assertIn(b'No rewards claimed', self.client.get(
                 f'/pro/rewards?period={period}&date={from_previous_year}',
             ).data)
         self.sign_in('other-merchant')
-        self.assertIn(b'No offers given', self.client.get(f'/pro/rewards?date={recorded_date}').data)
+        self.assertIn(b'No rewards claimed', self.client.get(f'/pro/rewards?date={recorded_date}').data)
 
         self.sign_in('customer')
         archived = self.client.get(card['details_url']).json
@@ -259,9 +260,9 @@ class LoyaltyTests(unittest.TestCase):
         new = archived['next_card']
         self.assertNotEqual(new['id'], card['id'])
         self.assertNotEqual(new['qr_url'], card['qr_url'])
-        self.assertEqual(new['reward'], 'A free croissant')
+        self.assertEqual(new['reward'], 'A free baguette')
         self.assertEqual(new['stamps'], 0)
-        self.assertEqual(new['stamp_goal'], 3)
+        self.assertEqual(new['stamp_goal'], 1)
         self.assertEqual(new['appearance']['background'], '#d6e4bc')
         self.assertEqual(new['appearance']['banner'], '')
         with self.client.get(new['appearance']['logo']) as response:
@@ -283,7 +284,7 @@ class LoyaltyTests(unittest.TestCase):
             connection.execute('DROP TABLE archived_card_designs')
             connection.execute('DROP TABLE archived_card_artwork')
 
-        loyalty.save_merchant_program(self.database, 'merchant', 'Bakery', 2, 'Cake',
+        loyalty.save_merchant_program(self.database, 'merchant', 'Bakery', 1, 'Bread',
                                       design={'background': '#ccaabb'}, images={'logo': None, 'banner': b'new banner'})
         archived = loyalty.owned_card(self.database, 'customer', card['id'])
         self.assertEqual(archived['background'], '#443322')
@@ -327,16 +328,24 @@ class LoyaltyTests(unittest.TestCase):
             self.assertIsNone(connection.execute("SELECT stamped_at FROM loyalty_stamps").fetchone()[0])
             self.assertEqual(connection.execute("SELECT count(*) FROM loyalty_rewards").fetchone()[0], 1)
 
-    def test_lowering_stamp_target_unlocks_rewards_only_for_qualifying_cards(self):
+    def test_first_enrollment_locks_terms_even_when_the_offer_closes_at_zero_stamps(self):
+        code = loyalty.save_merchant_program(self.database, 'merchant', 'Bakery', 2, 'Coffee')
+        self.assertFalse(loyalty.merchant_program(self.database, 'merchant')['terms_locked'])
         loyalty.save_merchant_program(self.database, 'merchant', 'Bakery', 3, 'A free baguette')
-        qr = loyalty.QR_PREFIX + loyalty.merchant_program(self.database, 'merchant')['code']
+        qr = loyalty.QR_PREFIX + code
         card = loyalty.enroll(self.database, 'customer', qr)
-        other = loyalty.enroll(self.database, 'another-customer', qr)
-        member_code = loyalty.MEMBER_QR_PREFIX + card['id']
-        loyalty.stamp_member_card(self.database, 'merchant', member_code, uuid4().hex)
-        loyalty.save_merchant_program(self.database, 'merchant', 'Bakery', 1, 'Same baguette')
-        self.assertTrue(loyalty.owned_card(self.database, 'customer', card['id'])['reward_code'])
-        self.assertIsNone(loyalty.owned_card(self.database, 'another-customer', other['id'])['reward_code'])
+        self.assertTrue(loyalty.merchant_program(self.database, 'merchant')['terms_locked'])
+        with self.assertRaisesRegex(ValueError, 'A customer has joined'):
+            loyalty.save_merchant_program(self.database, 'merchant', 'Bakery', 3, 'Coffee')
+        with self.assertRaisesRegex(ValueError, 'A customer has joined'):
+            loyalty.save_merchant_program(self.database, 'merchant', 'Bakery', 1, 'A free baguette')
+        loyalty.save_merchant_program(self.database, 'merchant', 'Bakery Club', 3, 'A free baguette')
+        self.assertTrue(loyalty.close_offer(self.database, 'merchant', code))
+        with self.assertRaises(loyalty.OfferClosedError):
+            loyalty.save_merchant_program(self.database, 'merchant', 'Changed', 3, 'A free baguette')
+        current = loyalty.owned_card(self.database, 'customer', card['id'])
+        self.assertEqual((current['stamps'], current['stamp_goal'], current['reward']), (0, 3, 'A free baguette'))
+        self.assertEqual(current['name'], 'Bakery Club')
 
     def test_dating_stamps_preserves_undated_rows_and_filters_by_merchant(self):
         loyalty.save_merchant_program(self.database, 'merchant', 'Bakery', 5, 'Bread')
@@ -411,6 +420,31 @@ class LoyaltyTests(unittest.TestCase):
                 self.assertEqual((rolling['previous_last'] - rolling['previous_first']).days + 1, days)
                 self.assertEqual((rolling['first'] - rolling['previous_last']).days, 1)
                 self.assertEqual(len(rolling['bars']), intervals)
+
+    def test_insights_compares_offers_using_unique_shop_members_and_the_latest_visit(self):
+        coffee = loyalty.save_merchant_program(self.database, 'merchant', 'Coffee card', 5, 'Coffee')
+        lunch = loyalty.save_merchant_program(self.database, 'merchant', 'Lunch card', 5, 'Lunch', new=True)
+        other = loyalty.save_merchant_program(self.database, 'other-shop', 'Other card', 5, 'Bread')
+        for code, user_id, timestamp in (
+            (coffee, 'alex', '2026-12-13T10:00:00+00:00'),
+            (coffee, 'sam', None),
+            (lunch, 'alex', '2026-11-28T15:00:00+00:00'),
+            (lunch, 'morgan', None),
+            (other, 'outside', '2026-12-14T15:00:00+00:00'),
+        ):
+            card = loyalty.enroll(self.database, user_id, loyalty.QR_PREFIX + code)
+            if timestamp:
+                with loyalty.database(self.database) as connection:
+                    connection.execute("INSERT INTO loyalty_stamps VALUES (?, ?, ?)", (card['id'], uuid4().hex, timestamp))
+        today = date(2026, 12, 14)
+        report = insights.report(self.database, 'merchant', today, 'week', today, days=7)
+        offers = {item['code']: item for item in report['offers']}
+        self.assertEqual(set(offers), {coffee, lunch})
+        for offer in offers.values():
+            self.assertEqual((offer['shop_members'], offer['holders'], offer['share']), (3, 2, 66.7))
+        self.assertEqual((offers[coffee]['stamps'], offers[coffee]['stamped_customers']), (1, 1))
+        self.assertEqual(offers[lunch]['stamps'], 0)
+        self.assertEqual(offers[lunch]['last_visit_label'], '28 Nov 2026, 16:00')
 
     def test_demo_is_debug_only_and_keeps_real_enrollments_empty(self):
         self.assertEqual(self.scan(loyalty.DEMO_QR, '/preview/loyalty/scan').status_code, 404)

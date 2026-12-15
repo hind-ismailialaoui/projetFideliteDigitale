@@ -52,15 +52,17 @@
         </dl>
       </section>
       {% endif %}
-      <p class="switch-page"><a href="{{ url_for(request.endpoint, **request.view_args) }}">{{ 'Edit details' if establishment else 'Use another email' }}</a></p>
+      <p class="switch-page"><a href="{{ url_for(join_endpoint, code=join.code, mode=none if register else 'login') if join else url_for(request.endpoint, **request.view_args) }}">{{ 'Edit details' if establishment else 'Use another email' }}</a></p>
       {% else %}
       {% if join %}
+      {% if join.relaunched %}<p class="auth-note">This is a new offer. Your card starts at zero stamps when you join.</p>{% endif %}
       <p class="auth-note">Collect {{ join.stamp_goal }} {{ 'stamp' if join.stamp_goal == 1 else 'stamps' }}{% if join.reward %} to earn {{ join.reward }}{% endif %}.</p>
+      {% if join.signup_ends_on %}<p class="auth-note">Join through <time datetime="{{ join.signup_ends_on }}">{{ join.signup_ends_on | offer_date }}</time>.</p>{% endif %}
+      {% if join.stamp_ends_on %}<p class="auth-note">Collect stamps through {{ join.stamp_ends_on | offer_date }}. Claim your reward through {{ join.reward_ends_on | offer_date }}.</p>{% endif %}
       {% elif registering_another_account %}
       <p class="auth-note">You’re signed in. Use a different email to create another account.</p>
       {% endif %}
-      {% set form_args = request.view_args if not join or register else {'code': join.code, 'mode': 'login'} %}
-      <form class="auth-card" action="{{ url_for(request.endpoint, **form_args) }}" method="POST" data-auth-validation>
+      <form class="auth-card" action="{{ url_for(join_endpoint, code=join.code, mode=none if register else 'login') if join else url_for(request.endpoint, **request.view_args) }}" method="POST" data-auth-validation>
         <input type="hidden" name="csrf_token" value="{{ session.csrf_token }}">
         {% if error %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
         {% if pro and register %}
@@ -111,9 +113,9 @@
         {% if registering_another_account %}
           <a href="{{ url_for('home') }}">Back to my cards</a>
         {% elif register %}
-          Already registered? <a href="{{ url_for('join_program', code=join.code, mode='login') if join else url_for('pro_login' if pro else 'login') }}">Log in</a>
+          Already registered? <a href="{{ url_for(join_endpoint, code=join.code, mode='login') if join else url_for('pro_login' if pro else 'login') }}">Log in</a>
         {% else %}
-          New here? <a href="{{ url_for('join_program', code=join.code) if join else url_for('pro_register' if pro else 'register') }}">Register</a>
+          New here? <a href="{{ url_for(join_endpoint, code=join.code) if join else url_for('pro_register' if pro else 'register') }}">Register</a>
         {% endif %}
       </p>
       {% endif %}

@@ -5,7 +5,10 @@
     data-wallet-url="{{ card.wallet_url or '' }}" data-google-wallet-url="{{ card.google_wallet_url or '' }}"
     data-qr-url="{{ card.qr_url or '' }}"
     data-reward-qr-url="{{ card.reward_qr_url or '' }}" data-details-url="{{ card.details_url or '' }}"
-    data-archived-at="{{ card.archived_at or '' }}" data-reward="{{ card.reward }}"
+    data-archived-at="{{ card.archived_at or '' }}" data-archive-reason="{{ card.archive_reason or '' }}"
+    data-stamp-ends-on="{{ card.stamp_ends_on or '' }}" data-reward-ends-on="{{ card.reward_ends_on or '' }}"
+    data-relaunched="{{ 'true' if card.relaunched else 'false' }}"
+    data-enrollment-closed="{{ 'true' if card.enrollment_closed else 'false' }}" data-reward="{{ card.reward }}"
     data-card-appearance="{{ appearance | tojson | forceescape }}"
     data-stamps="{{ card.stamps }}" data-stamp-goal="{{ card.stamp_goal }}">
   <button class="loyalty-card-row" type="button"
@@ -19,8 +22,9 @@
     <span class="loyalty-card-summary">
       <span class="loyalty-card-name">{{ name }}</span>
       <span class="loyalty-card-count">
-        {% if card.archived_at %}Collected{% elif card.reward_qr_url %}Reward ready{% elif card.id %}{{ card.stamps }} of {{ card.stamp_goal }} stamps{% endif %}
+        {% if card.archive_reason == 'expired' %}Offer ended · {{ card.stamps }} of {{ card.stamp_goal }} stamps{% elif card.archived_at %}Collected{% elif card.reward_qr_url %}Reward ready{% elif card.id %}{{ card.stamps }} of {{ card.stamp_goal }} stamps{% endif %}
       </span>
+      <span class="loyalty-card-state" {% if card.archived_at or not (card.enrollment_closed or card.relaunched) %}hidden{% endif %}>{{ 'Sign-ups closed' if card.enrollment_closed else 'Relaunched offer' if card.relaunched else '' }}</span>
     </span>
     <span class="loyalty-card-action">
       View my card <span class="loyalty-card-chevron" aria-hidden="true"></span>

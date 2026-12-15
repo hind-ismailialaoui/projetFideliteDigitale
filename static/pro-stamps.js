@@ -19,7 +19,7 @@ const camera = createQrScanner(dialog, async qr => {
   resultPanel.hidden = false;
   if (result.kind === 'reward') {
     title.textContent = result.redeemed ? 'Reward recorded' : 'Reward already recorded';
-    resultText.textContent = result.reward || 'Loyalty reward';
+    resultText.textContent = `${result.card_name} · ${result.reward || 'Loyalty reward'}`;
     title.focus();
     return;
   }
@@ -28,7 +28,7 @@ const camera = createQrScanner(dialog, async qr => {
   } else {
     title.textContent = result.stamps === result.stamp_goal ? 'Card complete' : 'Scan already recorded';
   }
-  const progress = `${result.stamps} / ${result.stamp_goal} stamps`;
+  const progress = `${result.card_name} · ${result.stamps} / ${result.stamp_goal} stamps`;
   resultText.textContent = result.added && result.stamps === result.stamp_goal
     ? `${progress}. Card complete.` : progress;
   title.focus();

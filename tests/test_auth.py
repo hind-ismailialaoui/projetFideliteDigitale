@@ -174,9 +174,11 @@ class AuthTests(unittest.TestCase):
                         params={'redirect_to': self.CALLBACK}, json=details,
                     )
 
-    def test_google_is_enabled_and_persists_the_scanned_shop_across_callback(self):
-        code = loyalty.program_qr(self.database, 'bakery', 'My Card').removeprefix(loyalty.QR_PREFIX)
-        path = f'/join/{code}?mode=login'
+    def test_google_is_enabled_and_preserves_the_offer_chosen_from_checkout(self):
+        checkout = loyalty.save_merchant_program(self.database, 'merchant', 'Bakery', 10, 'Bread')
+        code = loyalty.save_merchant_program(self.database, 'merchant', 'Lunch', 5, 'Sandwich', new=True)
+        path = f'/join/offer/{code}?mode=login'
+        self.assertIn(f'href="/join/offer/{code}"'.encode(), self.client.get(f'/join/{checkout}').data)
         with patch('app.auth_settings', return_value=('https://project.supabase.co', 'test-key')):
             with patch('app.auth_http') as client:
                 client.return_value.get.return_value = self.provider_response(200, external={'google': False})

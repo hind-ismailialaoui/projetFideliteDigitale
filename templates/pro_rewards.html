@@ -62,6 +62,53 @@
       </p>
     </section>
 
+    <section class="pro-panel pro-offer-insights" aria-labelledby="offer-insights-title">
+      <div class="pro-insights-head">
+        <div>
+          <h2 id="offer-insights-title">Loyalty cards</h2>
+          <p>Cardholders today, activity in the selected period, and the latest recorded visit.</p>
+        </div>
+      </div>
+      <ul class="offer-insights-list">
+        {% for offer in offers %}
+        <li class="offer-insights-row">
+          <header>
+            <h3>{{ offer.name }}</h3>
+            <span class="offer-status">{{ 'Offer ended' if offer.rewards_closed else 'Rewards only' if offer.stamps_closed else 'Sign-ups closed' if offer.enrollment_closed else 'Open for sign-ups' }}</span>
+          </header>
+          {% if offer.stamp_ends_on %}
+          <p class="offer-insights-dates">Stamps through {{ offer.stamp_ends_on | offer_date }} · Rewards through {{ offer.reward_ends_on | offer_date }}</p>
+          {% elif offer.signup_ends_on %}
+          <p class="offer-insights-dates">Sign-ups through {{ offer.signup_ends_on | offer_date }}</p>
+          {% endif %}
+
+          <div class="offer-insights-columns">
+            <div class="offer-insights-share">
+              <p><strong>{{ offer.holders }} / {{ offer.shop_members }}</strong> current cardholders</p>
+              {% if offer.share is defined %}
+              <meter min="0" max="100" value="{{ offer.share }}" aria-label="Share of shop loyalty customers with this card">{{ offer.share | round(1) }}%</meter>
+              <p>{{ '%g' | format(offer.share) }}% of shop loyalty customers</p>
+              {% endif %}
+              <p>{{ offer.joined }} ever joined this offer</p>
+            </div>
+            <dl class="offer-insights-numbers">
+              <div><dt>Cards in progress</dt><dd>{{ offer.in_progress }}</dd></div>
+              <div><dt>Rewards to claim</dt><dd>{{ offer.unclaimed }}</dd></div>
+              <div><dt>Customers with stamps</dt><dd>{{ offer.stamped_customers }}</dd></div>
+              <div><dt>Stamps recorded</dt><dd>{{ offer.stamps }}</dd></div>
+              <div><dt>Rewards claimed</dt><dd>{{ offer.claims }}</dd></div>
+            </dl>
+          </div>
+          <p class="offer-insights-visit">Last recorded visit
+            {% if offer.last_visit %}<time datetime="{{ offer.last_visit }}">{{ offer.last_visit_label }}</time>
+            {% else %}· No dated activity yet{% endif %}
+          </p>
+        </li>
+        {% endfor %}
+      </ul>
+      <p class="pro-insights-note">The latest visit is the most recent stamp or reward redemption recorded for the card, in Paris time.</p>
+    </section>
+
     <section class="pro-panel pro-insights-activity" aria-labelledby="insights-activity-title">
       <div class="pro-insights-head">
         <div>
@@ -92,10 +139,10 @@
     </section>
 
     <section class="pro-panel pro-insights-offers" id="offers" aria-labelledby="insights-offers-title">
-      <h2 id="insights-offers-title">Offers given</h2>
+      <h2 id="insights-offers-title">Rewards claimed</h2>
       {% if records %}
       <table class="pro-reward-table">
-        <thead><tr><th scope="col">Offer</th><th scope="col">Given</th></tr></thead>
+        <thead><tr><th scope="col">Reward</th><th scope="col">Claimed</th></tr></thead>
         <tbody>
           {% for reward, count in counts %}
           <tr><td>{{ reward }}</td><td>{{ count }}</td></tr>
@@ -105,17 +152,17 @@
       <details class="pro-insights-history">
         <summary>View redemption history</summary>
         <table class="pro-reward-table">
-          <thead><tr><th scope="col">Offer</th><th scope="col">Recorded at (Paris time)</th></tr></thead>
+          <thead><tr><th scope="col">Card</th><th scope="col">Reward</th><th scope="col">Recorded at (Paris time)</th></tr></thead>
           <tbody>
             {% for record in records %}
-            <tr><td>{{ record.reward or 'Loyalty reward' }}</td>
+            <tr><td>{{ record.card_name }}</td><td>{{ record.reward or 'Loyalty reward' }}</td>
                 <td><time datetime="{{ record.recorded_at }}">{{ record.display_time }}</time></td></tr>
             {% endfor %}
           </tbody>
         </table>
       </details>
       {% else %}
-      <p class="pro-insights-empty">No offers given in this period.</p>
+      <p class="pro-insights-empty">No rewards claimed in this period.</p>
       {% endif %}
     </section>
 
@@ -124,10 +171,10 @@
       <summary>Stamp history</summary>
       <p>{{ stamp_total }} {{ 'stamp' if stamp_total == 1 else 'stamps' }} in this period{% if stamp_total > stamps|length %}. Showing the latest {{ stamps|length }}{% endif %}.</p>
       <table class="pro-reward-table">
-        <thead><tr><th scope="col">Recorded at (Paris time)</th></tr></thead>
+        <thead><tr><th scope="col">Card</th><th scope="col">Recorded at (Paris time)</th></tr></thead>
         <tbody>
           {% for stamp in stamps %}
-          <tr><td><time datetime="{{ stamp.stamped_at }}">{{ stamp.display_time }}</time></td></tr>
+          <tr><td>{{ stamp.card_name }}</td><td><time datetime="{{ stamp.stamped_at }}">{{ stamp.display_time }}</time></td></tr>
           {% endfor %}
         </tbody>
       </table>

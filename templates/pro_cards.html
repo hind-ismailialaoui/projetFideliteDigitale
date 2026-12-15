@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SOGRA Pro — Loyalty cards</title>
+  {% include '_favicon.html' %}
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='site.css') }}">
+</head>
+<body class="sogra-site sogra-pro">
+  {% set show_pro_settings = ready %}
+  {% include '_pro_header.html' %}
+  <main class="site-container pro-offers">
+    <a class="pro-back" href="{{ url_for('pro_dashboard') }}">← Pro home</a>
+    <header class="offer-heading">
+      <h1>Loyalty cards</h1>
+      {% if ready %}
+      <a class="site-button" href="{{ url_for('pro_card', new=1) }}">Create a card</a>
+      {% else %}
+      <a class="site-button" href="{{ url_for('pro_register') }}">Complete registration</a>
+      {% endif %}
+    </header>
+    {% for message in get_flashed_messages() %}<p class="pro-save-status" role="status">{{ message }}</p>{% endfor %}
+
+    {% if offers %}
+    <section class="pro-panel pro-shop-qr" aria-labelledby="checkout-qr-title">
+      <img class="pro-qr" src="{{ url_for('pro_qr') }}" alt="Checkout QR code" width="96" height="96">
+      <div>
+        <h2 id="checkout-qr-title">Your checkout QR code</h2>
+        <p>Print once for all your offers. Customers can scan it to join an offer or open their card.</p>
+      </div>
+      <a class="site-button offer-button" href="{{ url_for('pro_qr', download=1) }}">Download QR</a>
+    </section>
+
+    <ul class="offer-list" aria-label="Your loyalty cards">
+      {% for offer in offers %}
+      <li class="offer-row{% if offer.enrollment_closed %} offer-row-closed{% endif %}">
+        {% include '_offer_summary.html' %}
+        {% if ready %}
+        <div class="offer-actions">
+          {% if offer.enrollment_closed %}
+          <a class="site-button offer-button" href="{{ url_for('pro_card', card=offer.code) }}" aria-label="View {{ offer.name }}">View card</a>
+          {% else %}
+          <a class="site-button offer-button" href="{{ url_for('pro_card', card=offer.code) }}" aria-label="Edit {{ offer.name }}">Edit card</a>
+          {% include '_close_offer_button.html' %}
+          {% endif %}
+        </div>
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+
+    {% else %}
+    <p class="offer-empty">Create your first loyalty card to get your checkout QR code.</p>
+    {% endif %}
+  </main>
+</body>
+</html>

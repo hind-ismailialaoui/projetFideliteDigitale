@@ -313,6 +313,14 @@ a {
   font-weight: 700; /* Épaisseur du titre. */
 }
 
+.loyalty-home-notice,
+.loyalty-card-notice {
+  margin: 0.8rem 0;
+  color: #595959;
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+
 .loyalty-cards {
   margin-top: 32px;
 }
@@ -447,6 +455,12 @@ a {
   color: #595959;
   font-size: 0.85rem;
   font-variant-numeric: tabular-nums;
+}
+
+.loyalty-card-state {
+  color: #595959;
+  font-size: 0.75rem;
+  font-weight: 650;
 }
 
 .loyalty-card-thumbnail {

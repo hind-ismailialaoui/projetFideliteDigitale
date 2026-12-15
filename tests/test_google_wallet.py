@@ -6,7 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 from unittest.mock import patch
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 import jwt
@@ -155,20 +155,23 @@ class GoogleWalletTests(unittest.TestCase):
         self.assertEqual(self.save_payload(self.post(next_card['google_wallet_url'])), assigned)
         self.assertEqual(len(self.objects), 1)
 
-        loyalty.save_merchant_program(self.database, 'merchant', 'New Bakery', 3, '',
+        loyalty.save_merchant_program(self.database, 'merchant', 'New Bakery', 2, 'A free baguette',
                                       design={'background': '#e2c6a9'})
         update = app.test_cli_runner().invoke(args=['sync-google-wallet'])
         self.assertEqual(update.exit_code, 0, update.output)
         self.assertEqual(self.classes[assigned['classId']]['programName'], 'New Bakery')
-        self.assertEqual(self.objects[object_id]['loyaltyPoints']['balance']['string'], '0 / 3')
-        self.assertIsNone(self.objects[object_id]['secondaryLoyaltyPoints'])
+        self.assertEqual(self.classes[assigned['classId']]['hexBackgroundColor'], '#e2c6a9')
+        self.assertEqual(self.objects[object_id]['loyaltyPoints']['balance']['string'], '0 / 2')
+        self.assertEqual(self.objects[object_id]['secondaryLoyaltyPoints']['balance']['string'], 'A free baguette')
 
-    def test_demo_can_test_saved_design_before_customer_activation(self):
+    @patch('loyalty.shop_today', return_value='2026-12-14')
+    def test_demo_can_test_saved_design_before_customer_activation(self, _today):
         image = BytesIO()
         Image.new('RGB', (40, 20), '#e2c6a9').save(image, 'PNG')
         loyalty.save_merchant_program(self.database, 'merchant', 'Bakery', 2, 'A free baguette',
                                       design={'background': '#e2c6a9'},
-                                      images={'logo': image.getvalue(), 'banner': image.getvalue()})
+                                      images={'logo': image.getvalue(), 'banner': image.getvalue()},
+                                      stamp_ends_on='2027-01-30', reward_ends_on='2027-02-06')
         with patch.dict(app.config, WALLET_GOOGLE_CUSTOMERS_ENABLED=False):
             self.assertIsNone(self.add_card()['google_wallet_url'])
             self.sign_in('merchant')
@@ -177,11 +180,39 @@ class GoogleWalletTests(unittest.TestCase):
         pass_class = self.classes[assigned['classId']]
         self.assertEqual(pass_class['hexBackgroundColor'], '#e2c6a9')
         self.assertEqual(self.objects[assigned['id']]['barcode']['value'], google_wallet.TEST_BARCODE)
+        self.assertEqual([field['body'] for field in self.objects[assigned['id']]['textModulesData']],
+                         ['30 Jan 2027', '06 Feb 2027'])
         self.assertEqual(self.post('/pro/stamps', qr=google_wallet.TEST_BARCODE, scan_id=uuid4().hex).status_code, 404)
         for field, size in [('programLogo', (660, 660)), ('heroImage', (1032, 812))]:
             url = urlsplit(pass_class[field]['sourceUri']['uri'])
             with self.client.get(f'{url.path}?{url.query}') as response, Image.open(BytesIO(response.data)) as artwork:
                 self.assertEqual(artwork.size, size)
+
+    def test_relaunched_offer_uses_a_new_pass_after_the_final_reward(self):
+        card = self.add_card()
+        object_id = self.save_payload(self.post(card['google_wallet_url']))['id']
+        self.sign_in('merchant')
+        self.assertTrue(loyalty.close_offer(self.database, 'merchant', self.program['code']))
+        self.assertEqual(self.objects[object_id]['state'], 'ACTIVE')
+        for _ in range(2):
+            self.post('/pro/stamps', qr=loyalty.MEMBER_QR_PREFIX + card['id'], scan_id=uuid4().hex)
+        earned = loyalty.owned_card(self.database, 'customer', card['id'])
+        self.assertTrue(self.post('/pro/stamps', qr=loyalty.REWARD_QR_PREFIX + earned['reward_code']).json['redeemed'])
+        self.assertEqual(self.objects[object_id]['state'], 'EXPIRED')
+        self.assertIsNone(self.objects[object_id]['barcode'])
+
+        new_code = loyalty.save_merchant_program(self.database, 'merchant', 'Bakery', 2, 'A free baguette',
+                                                 copy_code=self.program['code'])
+        self.sign_in('customer')
+        self.assertEqual(self.add_card(), {'shop_url': f'/join/{self.program["code"]}'})
+        self.assertEqual(self.client.get(f'/join/offer/{new_code}', follow_redirects=True).status_code, 200)
+        current = next(item for item in loyalty.cards_for(self.database, 'customer') if not item['archived_at'])
+        detail = self.client.get(f'/loyalty/cards/{UUID(hex=current["id"])}').json
+        new_pass_id = self.save_payload(self.post(detail['google_wallet_url']))['id']
+        self.assertNotEqual(object_id, new_pass_id)
+        self.assertEqual(self.objects[object_id]['state'], 'EXPIRED')
+        self.assertEqual(self.objects[new_pass_id]['state'], 'ACTIVE')
+        self.assertEqual(self.objects[new_pass_id]['barcode']['value'], loyalty.MEMBER_QR_PREFIX + current['id'])
 
     def test_change_during_a_sync_stays_queued(self):
         card = self.add_card()

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>SOGRA Pro — {{ 'My card' if ready or program else 'Register your business' }}</title>
+  <title>SOGRA Pro — {{ 'Loyalty card' if ready or program else 'Register your business' }}</title>
   {% include '_favicon.html' %}
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='site.css') }}">
@@ -16,21 +16,24 @@
 
   {% if ready or (preview and program) %}
   <main class="site-container pro-card-editor pro-design-editor">
-    {% if program and not preview %}
-    <a class="pro-back" href="{{ url_for('pro_dashboard') }}">← Pro home</a>
+    {% if has_offers and not preview %}
+    <a class="pro-back" href="{{ url_for('pro_cards') }}">← Loyalty cards</a>
     {% endif %}
     <header class="pro-editor-heading">
       <div>
-        <h1>{{ 'My card' if program else 'Create your loyalty card' }}</h1>
-        <p>Set the number of stamps customers collect before they earn a reward.</p>
+        <h1>{{ 'Reactivate loyalty card' if source else 'Edit loyalty card' if program else 'Create a loyalty card' if has_offers else 'Create your loyalty card' }}</h1>
+        <p>{% if source %}Set the dates and terms for this new offer. Existing cards stay on their original offer.{% else %}Set the number of stamps customers collect before they earn a reward.{% endif %}</p>
       </div>
+      {% if program and not preview %}
+      {% with offer=program %}{% include '_close_offer_button.html' %}{% endwith %}
+      {% endif %}
     </header>
     {% for message in get_flashed_messages() %}<p class="pro-save-status" role="status">{{ message }}</p>{% endfor %}
 
     <div class="pro-editor-grid">
       <section class="pro-panel pro-editor-settings" aria-labelledby="pro-card-settings-title">
         <h2 id="pro-card-settings-title">Card settings</h2>
-        <form class="pro-form" id="card-settings" action="{{ url_for('pro_card') }}" method="post" enctype="multipart/form-data">
+        <form class="pro-form" id="card-settings" action="{{ save_url or url_for('pro_card') }}" method="post" enctype="multipart/form-data">
           <input type="hidden" name="csrf_token" value="{{ session.csrf_token }}">
           {% if error %}<p class="form-error" id="pro-form-error" role="alert">{{ error }}</p>{% endif %}
 
@@ -43,20 +46,41 @@
           <div class="pro-field">
             <label for="stamp-goal">Number of stamps</label>
             <div class="pro-stamp-stepper">
-              <button type="button" data-stamp-step="-1" aria-label="Remove one stamp space" {% if settings.stamp_goal == 1 %}disabled{% endif %}>−</button>
+              <button type="button" data-stamp-step="-1" aria-label="Remove one stamp space" {% if program.terms_locked or settings.stamp_goal == 1 %}disabled{% endif %}>−</button>
               <input id="stamp-goal" name="stamp_goal" type="number" inputmode="numeric" step="1" min="1" max="{{ max_stamp_goal }}"
                      value="{{ settings.stamp_goal }}" required aria-describedby="stamp-goal-help{% if field == 'stamp-goal' %} pro-form-error{% endif %}"
-                     {% if field == 'stamp-goal' %}aria-invalid="true"{% endif %}>
-              <button type="button" data-stamp-step="1" aria-label="Add one stamp space" {% if settings.stamp_goal == max_stamp_goal %}disabled{% endif %}>+</button>
+                     {% if program.terms_locked %}readonly{% endif %}{% if field == 'stamp-goal' %} aria-invalid="true"{% endif %}>
+              <button type="button" data-stamp-step="1" aria-label="Add one stamp space" {% if program.terms_locked or settings.stamp_goal == max_stamp_goal %}disabled{% endif %}>+</button>
             </div>
-            <p id="stamp-goal-help">Choose between 1 and {{ max_stamp_goal }} spaces.</p>
+            <p id="stamp-goal-help">{% if program.terms_locked %}{{ terms_locked_message }}{% else %}Choose between 1 and {{ max_stamp_goal }} spaces.{% endif %}</p>
           </div>
 
           <div class="pro-field">
-            <label for="card-reward">Reward <small>Optional</small></label>
-            <input id="card-reward" name="reward" maxlength="80" placeholder="e.g. A free coffee" value="{{ settings.reward }}"
-                   {% if field == 'reward' %}aria-invalid="true" aria-describedby="pro-form-error"{% endif %}>
+            <label for="card-reward">Reward {% if not program.terms_locked %}<small>Optional</small>{% endif %}</label>
+            <input id="card-reward" name="reward" maxlength="80" placeholder="{{ 'None' if program.terms_locked else 'e.g. A free coffee' }}" value="{{ settings.reward }}"
+                   {% if program.terms_locked %}readonly{% endif %}{% if field == 'reward' %} aria-invalid="true"{% endif %}
+                   {% if program.terms_locked or field == 'reward' %}aria-describedby="{{ 'stamp-goal-help' if program.terms_locked else '' }}{% if field == 'reward' %} pro-form-error{% endif %}"{% endif %}>
           </div>
+
+          {% if not preview %}
+          <fieldset class="pro-card-design pro-offer-dates">
+            <legend>Offer dates <small>Optional</small></legend>
+            <p class="pro-preview-note">Each date includes the whole day in Paris time.</p>
+            {% for key, label, help in [
+              ('signup_ends_on', 'Last day to join', 'Customers can keep using cards they already have.'),
+              ('stamp_ends_on', 'Last day to collect stamps', 'Unfinished cards move to the archive after this day.'),
+              ('reward_ends_on', 'Last day to claim rewards', 'Set both deadlines together. Cards with unclaimed rewards move to the archive after this day.')
+            ] %}
+            <div class="pro-field">
+              <label for="{{ key }}">{{ label }}</label>
+              <input id="{{ key }}" name="{{ key }}" type="date" value="{{ settings[key] }}"
+                     aria-describedby="{{ key }}-help{% if field == key %} pro-form-error{% endif %}"
+                     {% if field == key %}aria-invalid="true"{% endif %}>
+              <p id="{{ key }}-help">{{ help }}</p>
+            </div>
+            {% endfor %}
+          </fieldset>
+          {% endif %}
 
           <fieldset class="pro-card-design" data-image-limit-mb="{{ image_limit_mb }}">
             <legend>Appearance</legend>
@@ -86,7 +110,7 @@
           {% if preview %}
           <p class="pro-preview-note">Demo changes reset when you reload the page.</p>
           {% else %}
-          <button class="site-button" type="submit">{{ 'Save card' if program else 'Create card and QR code' }}</button>
+          <button class="site-button" type="submit">{{ 'Publish card' if source else 'Save card' if program else 'Create card' }}</button>
           {% endif %}
         </form>
       </section>
@@ -132,7 +156,7 @@
             {% if google_wallet_ready and not preview %}
             <div class="pro-wallet-test">
               {% if program %}
-              <form method="post" action="{{ url_for('pro_google_wallet_test') }}">
+              <form method="post" action="{{ url_for('pro_google_wallet_test', card=program.code) }}">
                 <input type="hidden" name="csrf_token" value="{{ session.csrf_token }}">
                 {% include '_google_wallet_button.html' %}
               </form>
@@ -146,25 +170,13 @@
         </div>
       </section>
     </div>
-
-    {% if program %}
-    <section class="pro-panel pro-shop-qr" id="shop-qr" aria-labelledby="pro-qr-title">
-      <img class="pro-qr" src="{{ qr_url }}" alt="Loyalty signup QR code for {{ program.name }}" width="96" height="96">
-      <div>
-        <h2 id="pro-qr-title">{{ 'Demo shop QR code' if preview else 'Your shop’s QR code' }}</h2>
-        <p>{{ 'This QR works in the SOGRA card preview.' if preview else 'Customers can scan this code with their phone’s camera to join.' }}</p>
-      </div>
-      <a class="site-button" href="{{ download_url }}">Download QR code</a>
-    </section>
-    {% endif %}
-
   </main>
   {% else %}
   <main class="site-container pro-main">
     <div class="pro-intro">
       {% if program %}
       <h1>{{ program.name }}</h1>
-      <p>Print this code and place it where customers can scan it with SOGRA.</p>
+      <p>Confirm your shop’s details to manage your loyalty cards.</p>
       {% else %}
       <h1>Register your business.</h1>
       <p>Confirm your shop’s details to set up your SOGRA Pro space.</p>
@@ -178,17 +190,11 @@
     </div>
 
     <div class="pro-panels">
-      {% if program %}
-      <section class="pro-panel pro-qr-panel" aria-labelledby="pro-qr-title">
-        <h2 id="pro-qr-title">{{ 'Demo QR code' if preview else 'Your shop’s QR code' }}</h2>
-        <img class="pro-qr" src="{{ qr_url }}" alt="Loyalty signup QR code for {{ program.name }}" width="264" height="264">
-        <a class="site-button" href="{{ download_url }}">Download QR code</a>
-      </section>
-      {% endif %}
       <section class="pro-panel" aria-labelledby="pro-setup-title">
         <h2 id="pro-setup-title">{{ 'Complete your business details' if program else 'Business registration' }}</h2>
         <a class="site-button" href="{{ url_for('pro_register') }}">{{ 'Continue registration' if program else 'Register your business' }}</a>
-        {% if preview %}<p><a href="{{ url_for('preview_pro') }}">View demo QR code</a></p>{% endif %}
+        {% if program %}<p><a class="site-text-link" href="{{ url_for('pro_cards') }}">View loyalty cards</a></p>{% endif %}
+        {% if preview %}<p><a href="{{ url_for('preview_pro') }}">View card design preview</a></p>{% endif %}
       </section>
     </div>
   </main>

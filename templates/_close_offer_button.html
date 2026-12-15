@@ -1,0 +1,4 @@
+<form action="{{ url_for('pro_card_enrollment', code=offer.code) }}" method="post">
+  <input type="hidden" name="csrf_token" value="{{ session.csrf_token }}">
+  <button type="submit" class="site-button offer-button" name="state" value="closed" aria-label="Close {{ offer.name }}">Close card</button>
+</form>

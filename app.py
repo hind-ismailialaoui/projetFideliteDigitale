@@ -124,7 +124,7 @@ def protect_forms():
 @app.after_request
 def protect_auth_responses(response):
     if request.endpoint in {"login", "register", "pro_login", "pro_register", "pro_settings", "account", "customer_settings",
-                            "confirm_email", "join_program", "forgot_password", "reset_password"}:
+                            "confirm_email", "join_program", "join_offer", "forgot_password", "reset_password"}:
         response.headers["Cache-Control"] = "private, no-store"
         response.headers["Referrer-Policy"] = "no-referrer"
     return response
@@ -221,12 +221,45 @@ def enrollment_payload(value):
     return ""
 
 
+def direct_checkout_offer(shop):
+    offers = shop["offers"]
+    if len(offers) == 1 and (not offers[0]["relaunched"] or offers[0]["enrolled"]):
+        return offers[0]
+    return None
+
+
 @app.route(JOIN_PATH + "<code>", methods=["GET", "POST"])
 def join_program(code):
-    program = loyalty.public_program(app.config["LOYALTY_DB"], code)
+    user = authenticated_user()
+    # Forms already open at the original address still submit to their original offer.
+    if request.method == "POST":
+        return offer_signup(code, user)
+    shop = loyalty.counter_shop(app.config["LOYALTY_DB"], code, user.id if user else None)
+    if shop is None:
+        return offer_signup(code, user)
+    mode = "login" if request.args.get("mode") == "login" else None
+    if offer := direct_checkout_offer(shop):
+        return redirect(url_for("join_offer", code=offer["code"], mode=mode))
+    for offer in shop["offers"]:
+        offer["appearance"] = card_appearance(offer)
+    return render_template("shop_offers.html", shop=shop, signed_in=bool(user), mode=mode)
+
+
+@app.route(JOIN_PATH + "offer/<code>", methods=["GET", "POST"])
+def join_offer(code):
+    return offer_signup(code, authenticated_user())
+
+
+def offer_signup(code, user):
+    path = app.config["LOYALTY_DB"]
+    program = loyalty.public_program(path, code)
     if program is None:
         abort(404)
-    return email_form(register=request.args.get("mode") != "login", join=program)
+    if program["enrollment_closed"] and not (user and loyalty.has_active_card(path, user.id, code)):
+        return render_template("email_auth.html", title=program["name"],
+                               message="Sign-ups for this card are closed.",
+                               back="home" if user else "login", back_label="View your cards" if user else "Log in"), 410
+    return email_form(register=request.args.get("mode") != "login", join=program, join_user=user)
 
 
 @app.route("/home")
@@ -238,15 +271,18 @@ def home():
         return redirect(url_for("account"))
     path = app.config["LOYALTY_DB"]
     initial_card = None
+    join_unavailable = False
     if pending_code := session.get("join_code"):
         card = loyalty.enroll(path, user.id, loyalty.QR_PREFIX + pending_code)
         session.pop("join_code", None)
         if card:
             initial_card = card["id"]
+        else:
+            join_unavailable = True
     cards = [with_card_urls(card) for card in loyalty.cards_for(path, user.id)]
     return render_template(
         "home.html", display_name=user_display_name(user),
-        initial_card=initial_card,
+        initial_card=initial_card, join_unavailable=join_unavailable,
         cards=[card for card in cards if not card["archived_at"]],
         archived_cards=[card for card in cards if card["archived_at"]],
     ), {"Cache-Control": "private, no-store"}
@@ -262,30 +298,53 @@ def pro_dashboard():
     if registration := session.get("verified_pro_registration"):
         loyalty.save_merchant_profile(path, user.id, registration["email"], registration["establishment"])
         session.pop("verified_pro_registration", None)
-    program = loyalty.merchant_program(path, user.id)
+    primary = loyalty.merchant_program(path, user.id)
     profile = loyalty.merchant_profile(path, user.id)
     ready = bool(profile and profile["email"])
-    if request.method == "GET" and request.endpoint == "pro_dashboard" and ready and program:
-        return render_template("pro_dashboard.html", program=program, profile=profile), {
+    if request.method == "GET" and request.endpoint == "pro_dashboard" and ready and primary:
+        return render_template("pro_dashboard.html", program=primary, profile=profile), {
             "Cache-Control": "private, no-store",
         }
+    editor = request.endpoint == "pro_card"
+    selected_code = request.args.get("card") if editor else None
+    copy_code = request.args.get("copy") if editor else None
+    new = editor and (request.args.get("new") == "1" or copy_code is not None)
+    if selected_code is not None and new:
+        abort(400)
+    source = loyalty.merchant_program(path, user.id, copy_code) if copy_code is not None else None
+    if copy_code is not None and (source is None or not source["enrollment_closed"]):
+        abort(404)
+    program = primary
+    if selected_code is not None:
+        program = loyalty.merchant_program(path, user.id, selected_code)
+        if program is None:
+            abort(404)
+    if new:
+        program = None
+    if ready and program and program["enrollment_closed"]:
+        return closed_card_view(program, save_blocked=request.method == "POST")
     establishment = profile["establishment"] if profile else None
-    suggested_name = (establishment["trade_name"] or establishment["name"])[:80] if establishment else ""
-    settings = {"name": program["name"] if program else suggested_name,
-                "stamp_goal": program["stamp_goal"] if program else loyalty.DEFAULT_STAMP_GOAL,
-                "reward": program["reward"] if program else "",
-                "appearance": card_appearance(program)}
-    page = {"program": program, "profile": profile, "ready": ready, "qr_url": url_for("pro_qr"),
-            "download_url": url_for("pro_qr", download=1), "settings": settings,
+    suggested_name = (establishment["trade_name"] or establishment["name"])[:80] if establishment and not primary else ""
+    design_card = program or source
+    settings = {"name": design_card["name"] if design_card else suggested_name,
+                "stamp_goal": design_card["stamp_goal"] if design_card else loyalty.DEFAULT_STAMP_GOAL,
+                "reward": design_card["reward"] if design_card else "",
+                "appearance": card_appearance(design_card)}
+    settings.update({field: (program[field] or "") if program else "" for field in loyalty.OFFER_DATE_KEYS})
+    save_url = url_for("pro_card", card=selected_code, copy=copy_code, new="1" if new and not source else None)
+    page = {"program": program, "source": source, "profile": profile, "ready": ready, "settings": settings,
             "max_stamp_goal": loyalty.MAX_STAMP_GOAL, "wallet_ready": wallet_pass.configured(app.config),
             "google_wallet_ready": google_wallet.configured(app.config),
-            "image_limit_mb": card_design.IMAGE_LIMIT_MB}
+            "terms_locked_message": loyalty.OFFER_TERMS_LOCKED_MESSAGE,
+            "image_limit_mb": card_design.IMAGE_LIMIT_MB, "save_url": save_url, "has_offers": bool(primary)}
     if request.method == "GET":
         return render_template("pro.html", **page)
     if not ready:
         return redirect(url_for("pro_register"), code=303)
     name = request.form.get("business_name", settings["name"]).strip()
     reward = request.form.get("reward", settings["reward"]).strip()
+    dates = {field: request.form.get(field, settings[field]).strip() or None for field in loyalty.OFFER_DATE_KEYS}
+    settings.update({field: value or "" for field, value in dates.items()})
     raw_goal = request.form.get("stamp_goal", str(settings["stamp_goal"]))
     goal = int(raw_goal) if re.fullmatch(r"[0-9]{1,2}", raw_goal) else 0
     settings.update(name=name[:80], reward=reward[:80])
@@ -310,11 +369,59 @@ def pro_dashboard():
                 images[kind] = card_design.artwork(upload, kind)
             elif request.form.get(f"remove_{kind}") == "1":
                 images[kind] = None
+        saved = loyalty.save_merchant_program(path, user.id, name, goal, reward, design=colors, images=images,
+                                              code=selected_code, new=new, copy_code=copy_code, **dates)
+    except loyalty.OfferClosedError:
+        return closed_card_view(loyalty.merchant_program(path, user.id, selected_code), save_blocked=True)
+    except loyalty.OfferDeadlineError as exc:
+        return render_template("pro.html", **page, field=exc.field, error=str(exc)), 400
     except ValueError as exc:
+        if program and program["terms_locked"]:
+            settings.update(stamp_goal=program["stamp_goal"], reward=program["reward"])
         return render_template("pro.html", **page, error=str(exc)), 400
-    loyalty.save_merchant_program(path, user.id, name, goal, reward, design=colors, images=images)
-    flash("Loyalty card saved.")
-    return redirect(url_for("pro_card"), code=303)
+    if saved is None:
+        abort(404)
+    flash("New offer published." if source else "Loyalty card saved.")
+    return redirect(url_for("pro_cards") if new or not primary else save_url, code=303)
+
+
+def closed_card_view(program, *, save_blocked=False):
+    wallet_card = {**program, "appearance": card_appearance(program)}
+    page = render_template("pro_card_view.html", program=program, wallet_card=wallet_card, save_blocked=save_blocked)
+    return page, (409 if save_blocked else 200), {"Cache-Control": "private, no-store"}
+
+
+@app.get("/pro/cards")
+def pro_cards():
+    user = authenticated_user(pro=True)
+    if not user:
+        return redirect(url_for("pro_login"))
+    path = app.config["LOYALTY_DB"]
+    profile = loyalty.merchant_profile(path, user.id)
+    ready = bool(profile and profile["email"])
+    offers = loyalty.merchant_offers(path, user.id)
+    if not ready and not offers:
+        return redirect(url_for("pro_dashboard"))
+    for offer in offers:
+        offer["appearance"] = card_appearance(offer)
+    return render_template("pro_cards.html", offers=offers, ready=ready), {"Cache-Control": "private, no-store"}
+
+
+@app.post("/pro/cards/<code>/enrollment")
+def pro_card_enrollment(code):
+    user = authenticated_user(pro=True)
+    if not user:
+        return redirect(url_for("pro_login"), code=303)
+    path = app.config["LOYALTY_DB"]
+    profile = loyalty.merchant_profile(path, user.id)
+    if not profile or not profile["email"]:
+        return redirect(url_for("pro_dashboard"), code=303)
+    if request.form.get("state") != "closed":
+        abort(400)
+    if not loyalty.close_offer(path, user.id, code):
+        abort(404)
+    flash("Card closed to new sign-ups.")
+    return redirect(url_for("pro_cards"), code=303)
 
 
 @app.route("/pro/settings", methods=["GET", "POST"])
@@ -391,6 +498,8 @@ def pro_stamp():
         if result is None:
             return jsonify(error="Scan a reward QR code for your loyalty program."), 404
         sync_google_wallet_after_scan(result.pop("card_id"))
+        if result.get("expired"):
+            return jsonify(error="The deadline to claim this reward has passed."), 410
         return jsonify(kind="reward", **result)
     scan_id = request.form.get("scan_id", "")
     if not re.fullmatch(r"[0-9a-f]{32}", scan_id):
@@ -399,7 +508,9 @@ def pro_stamp():
     if card is None:
         return jsonify(error="Scan a customer card for your loyalty program."), 404
     sync_google_wallet_after_scan(card["id"])
-    return jsonify(stamps=card["stamps"], stamp_goal=card["stamp_goal"], added=card["added"])
+    if card.get("expired"):
+        return jsonify(error="The deadline to collect stamps for this card has passed."), 410
+    return jsonify(card_name=card["name"], stamps=card["stamps"], stamp_goal=card["stamp_goal"], added=card["added"])
 
 
 @app.get("/pro/rewards")
@@ -410,7 +521,7 @@ def pro_rewards():
     path = app.config["LOYALTY_DB"]
     if loyalty.merchant_program(path, user.id) is None:
         return redirect(url_for("pro_dashboard"))
-    today = datetime.now(insights.SHOP_TIMEZONE).date()
+    today = date.fromisoformat(loyalty.shop_today())
     try:
         selected = date.fromisoformat(request.args.get("date", today.isoformat()))
         if not 2000 <= selected.year < 9999:
@@ -434,7 +545,7 @@ def pro_wallet_test():
     user = authenticated_user(pro=True)
     if not user:
         return redirect(url_for("pro_login"))
-    program = loyalty.merchant_program(app.config["LOYALTY_DB"], user.id)
+    program = loyalty.merchant_program(app.config["LOYALTY_DB"], user.id, request.args.get("card"))
     if program is None:
         abort(404)
     serial = "preview-" + hashlib.sha256(program["code"].encode()).hexdigest()[:32]
@@ -448,7 +559,7 @@ def pro_google_wallet_test():
         return redirect(url_for("pro_login"), code=303)
     if not google_wallet.configured(app.config):
         abort(404)
-    program = loyalty.merchant_program(app.config["LOYALTY_DB"], user.id)
+    program = loyalty.merchant_program(app.config["LOYALTY_DB"], user.id, request.args.get("card"))
     if program is None:
         abort(404)
     card = {**program, "id": "test", "program_code": program["code"], "program_name": program["name"]}
@@ -469,9 +580,7 @@ def preview_pro():
         return render_template("pro.html", program=None, preview=True)
     return render_template("pro.html", program=loyalty.DEMO_CARD, preview=True,
                            settings={**loyalty.DEMO_CARD, "appearance": card_appearance(None)},
-                           max_stamp_goal=loyalty.MAX_STAMP_GOAL, image_limit_mb=card_design.IMAGE_LIMIT_MB,
-                           qr_url=url_for("preview_loyalty_qr"),
-                           download_url=url_for("preview_loyalty_qr", download=1))
+                           max_stamp_goal=loyalty.MAX_STAMP_GOAL, image_limit_mb=card_design.IMAGE_LIMIT_MB)
 
 
 @app.get("/loyalty/stamps/<int:goal>.png")
@@ -542,7 +651,14 @@ def loyalty_scan():
     if not customer_profile_complete(user):
         return jsonify(error="Complete your profile before adding a card."), 403
     payload = enrollment_payload(request.form.get("qr", "").strip())
-    card = loyalty.enroll(app.config["LOYALTY_DB"], user.id, payload)
+    path = app.config["LOYALTY_DB"]
+    code = payload.removeprefix(loyalty.QR_PREFIX)
+    shop = loyalty.counter_shop(path, code, user.id)
+    if shop is not None:
+        if not (offer := direct_checkout_offer(shop)):
+            return jsonify(shop_url=url_for("join_program", code=code))
+        payload = loyalty.QR_PREFIX + offer["code"]
+    card = loyalty.enroll(path, user.id, payload)
     if card is None:
         return jsonify(error="This QR code does not match a SOGRA loyalty program."), 400
     return jsonify(with_card_urls(card))
@@ -620,6 +736,11 @@ def apple_wallet_badge_path():
 @app.template_global()
 def apple_wallet_badge_url():
     return url_for("apple_wallet_badge") if apple_wallet_badge_path() else None
+
+
+@app.template_filter()
+def offer_date(iso_date):
+    return date.fromisoformat(iso_date).strftime("%d %b %Y")
 
 
 @app.get("/wallet/apple-wallet-badge.svg")
@@ -707,6 +828,7 @@ def sync_google_wallet(limit):
     if not google_wallet.configured(app.config):
         raise click.ClickException("Configure Google Wallet before running the sync.")
     path = app.config["LOYALTY_DB"]
+    loyalty.archive_expired_cards(path)
     pending = loyalty.pending_google_wallet_cards(path, limit)
     if not pending:
         return
@@ -726,6 +848,58 @@ def sync_google_wallet(limit):
         click.echo(f"Updated {synced} Google Wallet passes.")
         if failed:
             raise click.ClickException(f"{failed} passes remain queued for retry.")
+
+
+@app.cli.command("maintain-offers")
+@click.option("--send-notices", is_flag=True, help="Send reminders to customers with a deadline in the next seven days.")
+@click.option("--limit", type=click.IntRange(1, 200), default=50, show_default=True)
+def maintain_offers(send_notices, limit):
+    """Archive expired loyalty cards and optionally send offer deadline reminders."""
+    path = app.config["LOYALTY_DB"]
+    archived = loyalty.archive_expired_cards(path)
+    click.echo(f"Archived {archived} ended cards.")
+    if not send_notices:
+        return
+    if not all(os.environ.get(key) for key in ("SUPABASE_URL", "SUPABASE_SECRET_KEY", "SENDGRID_API_KEY", "EMAIL_FROM")):
+        raise click.ClickException("Configure the server-only Supabase and SendGrid credentials for offer reminders.")
+
+    from account_recovery import admin_client
+
+    admin = admin_client()
+    callback = urlsplit(app.config["AUTH_CALLBACK_URL"])
+    home_url = urlunsplit((callback.scheme, callback.netloc, "/home", "", ""))
+    sent = 0
+    for _ in range(limit):
+        notice = loyalty.claim_offer_notice(path)
+        if notice is None:
+            break
+        try:
+            try:
+                user = admin.get_user_by_id(notice["user_id"]).user
+            except AuthApiError as error:
+                if error.status != 404 and error.code != "user_not_found":
+                    raise
+                user = None
+            recipient = verified_email(user)
+            if not loyalty.offer_notice_is_current(path, notice):
+                continue
+            if recipient:
+                details = json.loads(notice["registry_details"] or "{}")
+                shop = details.get("trade_name") or details.get("name") or notice["name"]
+                stamp_day = offer_date(notice["stamp_ends_on"])
+                reward_day = offer_date(notice["reward_ends_on"])
+                action = (f"You can claim your earned reward through {reward_day}." if notice["kind"] == "reward"
+                          else f"You can collect stamps through {stamp_day}. If you earn the reward, claim it through {reward_day}.")
+                email_verification.send_message(
+                    recipient, f"Deadline for your {notice['name']} loyalty card",
+                    f"Your loyalty offer at {shop} is ending.\n\n{action} All dates use Paris time.\n\n"
+                    f"Open your SOGRA card: {home_url}",
+                )
+                sent += 1
+            loyalty.finish_offer_notice(path, notice)
+        except (AuthError, httpx.HTTPError, RuntimeError) as error:
+            raise click.ClickException(f"Sent {sent} reminders. Delivery is unavailable and will be retried.") from error
+    click.echo(f"Sent {sent} offer reminders.")
 
 
 def wallet_response(card, *, test=False):
@@ -1266,8 +1440,11 @@ def complete_login(result, *, pro, join_code=None, establishment=None, change_ow
     return redirect(url_for("pro_dashboard" if pro else "home"))
 
 
-def email_form(*, register=False, pro=False, join=None):
-    user = authenticated_user(pro=pro)
+def email_form(*, register=False, pro=False, join=None, join_user=None):
+    user = join_user if join else authenticated_user(pro=pro)
+    if join and user and request.method in {"GET", "POST"}:
+        session["join_code"] = join["code"]
+        return redirect(url_for("home"), code=303)
     current_customer = user if register and not pro and not join else None
     if current_customer:
         user = None
@@ -1276,16 +1453,14 @@ def email_form(*, register=False, pro=False, join=None):
     path = app.config["LOYALTY_DB"]
     profile = loyalty.merchant_profile(path, user.id) if user and registering_pro else None
     destination = "pro_dashboard" if pro else "home"
-    if join and user and request.method in {"GET", "POST"}:
-        session["join_code"] = join["code"]
-        return redirect(url_for("home"), code=303)
     if user and not join and (not registering_pro or (profile and profile["email"])):
         return redirect(url_for(destination))
     siret = profile["siret"] if profile else request.form.get("siret", "").strip()
     page = {
         "pro": pro, "register": register, "signed_in": bool(user), "email": email[:254],
         "siret": siret[:32], "siret_locked": bool(profile), "contact_email": app.config["PRO_CONTACT_EMAIL"],
-        "join": join, "password_auth": True, "registering_another_account": bool(current_customer),
+        "join": join, "join_endpoint": "join_offer" if join and join["merchant_offer"] else "join_program",
+        "password_auth": True, "registering_another_account": bool(current_customer),
     }
     error, status = None, 200
     if request.method == "POST":
@@ -1393,7 +1568,10 @@ def pro_register():
 
 def reset_login_destination(pro, join_code=None):
     if join_code:
-        return "join_program", {"code": join_code, "mode": "login"}
+        program = loyalty.public_program(app.config["LOYALTY_DB"], join_code)
+        return ("join_offer" if program and program["merchant_offer"] else "join_program"), {
+            "code": join_code, "mode": "login",
+        }
     return ("pro_login" if pro else "login"), {}
 
 
@@ -1483,7 +1661,7 @@ def confirm_email():
     flow = pending.get("flow") if pending else None
     if flow == "link_google":
         return confirm_google_link(pending, code)
-    back = "join_program" if join_code else "pro_login" if pending and pending["pro"] else "login"
+    back, _ = reset_login_destination(pending and pending["pro"], join_code)
     if change_owner:
         back = "pro_settings"
         if (pending["expires"] > time.time() and not code and request.args.get("message") ==

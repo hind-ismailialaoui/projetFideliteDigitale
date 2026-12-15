@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SOGRA Pro — {{ program.name }}</title>
+  {% include '_favicon.html' %}
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='site.css') }}">
+</head>
+<body class="sogra-site sogra-pro">
+  {% include '_pro_header.html' %}
+  <main class="site-container pro-card-editor pro-closed-card">
+    <a class="pro-back" href="{{ url_for('pro_cards') }}">← Loyalty cards</a>
+    <header class="pro-editor-heading">
+      <div>
+        <h1>{{ program.name }}</h1>
+        <p>{{ 'Offer ended' if program.rewards_closed else 'Rewards only' if program.stamps_closed else 'Closed to new sign-ups' }}</p>
+      </div>
+      <a class="site-button" href="{{ url_for('pro_card', copy=program.code) }}">Reactivate card</a>
+    </header>
+    {% if save_blocked %}<p class="form-error" role="alert">This offer is closed. Reactivate it to prepare a new offer.</p>{% endif %}
+    <div class="pro-closed-card-layout">
+      <section aria-label="Saved Web card design">
+        {% include '_wallet_card.html' %}
+      </section>
+      <section class="pro-panel pro-closed-card-details" aria-labelledby="customer-access-title">
+        <h2 id="customer-access-title">Customer access</h2>
+        <p>{{ 'Customers can see ended cards in their archive.' if program.rewards_closed else 'Customers can still claim the rewards they earned.' if program.stamps_closed else 'Customers who already have this card can finish it.' }}</p>
+        {% if program.stamp_ends_on %}
+        <dl class="pro-establishment">
+          <dt>Last day to collect stamps</dt><dd><time datetime="{{ program.stamp_ends_on }}">{{ program.stamp_ends_on | offer_date }}</time></dd>
+          <dt>Last day to claim rewards</dt><dd><time datetime="{{ program.reward_ends_on }}">{{ program.reward_ends_on | offer_date }}</time></dd>
+        </dl>
+        {% endif %}
+        <p>Reactivation prepares a copy with its own dates. Customers can choose it once you publish it.</p>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

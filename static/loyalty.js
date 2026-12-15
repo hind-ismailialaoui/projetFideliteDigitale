@@ -6,6 +6,8 @@ const title = document.querySelector('#loyalty-dialog-title');
 const dialogContent = dialog.querySelector('.loyalty-dialog-content');
 const confirmation = document.querySelector('#loyalty-confirmation');
 const walletCard = confirmation.querySelector('[data-wallet-card]');
+const cardNotice = confirmation.querySelector('[data-card-notice]');
+const cardDates = confirmation.querySelector('[data-card-dates]');
 const memberQr = confirmation.querySelector('.loyalty-member-qr');
 const memberImage = memberQr.querySelector('img');
 const qrCaption = memberQr.querySelector('figcaption');
@@ -24,6 +26,7 @@ const empty = document.querySelector('#loyalty-empty');
 const rowTemplate = document.querySelector('#loyalty-card-row-template');
 const cards = new Map(Array.from(document.querySelectorAll('[data-card-id]'), row => [row.dataset.cardId, row]));
 const compareNames = new Intl.Collator('fr', { sensitivity: 'base', numeric: true }).compare;
+const offerDate = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 const isAndroid = navigator.userAgentData?.platform === 'Android' || /\bAndroid\b/i.test(navigator.userAgent);
 const isIPhone = !isAndroid && /\biPhone\b/i.test(navigator.userAgent);
 let selectedCard;
@@ -31,6 +34,10 @@ let refreshTimer;
 let nextCard;
 
 const camera = createQrScanner(dialog, qr => postQr(dialog, qr), card => {
+  if (card.shop_url) {
+    window.location.assign(card.shop_url);
+    return;
+  }
   displayCard(card);
   showCard(card, card.added ? 'Card added' : 'Card already added');
 });
@@ -42,18 +49,35 @@ function stopRefreshing() {
 
 function displayDetails(card) {
   const archived = Boolean(card.archived_at);
+  const expired = card.archive_reason === 'expired';
   const rewardReady = Boolean(card.reward_qr_url);
   confirmation.toggleAttribute('data-archived', archived);
+  cardNotice.hidden = archived || !(card.enrollment_closed || card.relaunched);
+  cardNotice.textContent = card.enrollment_closed
+    ? (rewardReady ? 'Sign-ups are closed. You can still claim your reward.'
+      : 'Sign-ups are closed. You can finish this card and claim your reward.')
+    : 'This card belongs to a relaunched offer.';
+  const dates = [];
+  if (!archived && !rewardReady && card.stamp_ends_on) {
+    dates.push(`Collect stamps through ${offerDate.format(new Date(card.stamp_ends_on))}.`);
+  }
+  if (!archived && card.reward_ends_on) {
+    dates.push(`Claim your reward through ${offerDate.format(new Date(card.reward_ends_on))}.`);
+  }
+  cardDates.textContent = dates.join(' ');
+  cardDates.hidden = !dates.length;
   rewardSummary.hidden = !archived && !rewardReady;
+  rewardName.hidden = expired;
   if (archived || rewardReady) {
-    const heading = archived ? 'Reward collected' : 'Congratulations!';
+    const heading = expired ? 'Offer ended' : archived ? 'Reward collected' : 'Congratulations!';
     if (title.textContent !== heading) title.textContent = heading;
     rewardName.textContent = card.reward || 'Loyalty reward';
-    rewardMessage.textContent = archived ? 'This card has been archived.' : 'You’ve earned your reward.';
+    rewardMessage.textContent = expired ? 'Your stamp history is saved.'
+      : archived ? 'This card has been archived.' : 'You’ve earned your reward.';
   }
   nextCard = card.next_card || null;
   newCycle.hidden = !nextCard;
-  updateWalletCard(walletCard, card.name, card.stamp_goal, rewardSummary.hidden ? card.reward : '',
+  updateWalletCard(walletCard, card.name, card.stamp_goal, (rewardSummary.hidden || expired) ? card.reward : '',
     card.stamps, card.id, card.appearance);
   const qrUrl = card.reward_qr_url || card.qr_url;
   if (qrUrl) {
@@ -165,14 +189,23 @@ function displayCard(card) {
   const name = row.querySelector('.loyalty-card-name');
   const renamed = name.textContent !== card.name;
   name.textContent = card.name;
-  row.querySelector('.loyalty-card-count').textContent = card.archived_at ? 'Collected'
-    : card.reward_qr_url ? 'Reward ready' : `${card.stamps} of ${card.stamp_goal} stamps`;
+  const progress = `${card.stamps} of ${card.stamp_goal} stamps`;
+  row.querySelector('.loyalty-card-count').textContent = card.archive_reason === 'expired' ? `Offer ended · ${progress}`
+    : card.archived_at ? 'Collected' : card.reward_qr_url ? 'Reward ready' : progress;
+  const state = row.querySelector('.loyalty-card-state');
+  state.hidden = Boolean(card.archived_at) || !(card.enrollment_closed || card.relaunched);
+  state.textContent = card.enrollment_closed ? 'Sign-ups closed' : card.relaunched ? 'Relaunched offer' : '';
   row.dataset.walletUrl = card.wallet_url || '';
   row.dataset.googleWalletUrl = card.google_wallet_url || '';
   row.dataset.detailsUrl = card.details_url || '';
   row.dataset.qrUrl = card.qr_url || '';
   row.dataset.rewardQrUrl = card.reward_qr_url || '';
   row.dataset.archivedAt = card.archived_at || '';
+  row.dataset.archiveReason = card.archive_reason || '';
+  row.dataset.stampEndsOn = card.stamp_ends_on || '';
+  row.dataset.rewardEndsOn = card.reward_ends_on || '';
+  row.dataset.enrollmentClosed = String(Boolean(card.enrollment_closed));
+  row.dataset.relaunched = String(Boolean(card.relaunched));
   row.dataset.stampGoal = card.stamp_goal;
   row.dataset.stamps = card.stamps;
   row.dataset.reward = card.reward;
@@ -208,6 +241,11 @@ function readCardRow(row) {
     qr_url: row.dataset.qrUrl,
     reward_qr_url: row.dataset.rewardQrUrl,
     archived_at: row.dataset.archivedAt,
+    archive_reason: row.dataset.archiveReason,
+    stamp_ends_on: row.dataset.stampEndsOn,
+    reward_ends_on: row.dataset.rewardEndsOn,
+    enrollment_closed: row.dataset.enrollmentClosed === 'true',
+    relaunched: row.dataset.relaunched === 'true',
     appearance: JSON.parse(row.dataset.cardAppearance || '{}'),
   };
 }

@@ -14,6 +14,7 @@
   {% include '_customer_header.html' %}
   <main class="welcome-page">
     <h1>Welcome{% if display_name %}, {{ display_name }}{% endif %}</h1>
+    {% if join_unavailable %}<p class="loyalty-home-notice" role="status">This loyalty card is no longer open for sign-up.</p>{% endif %}
 
     <section class="loyalty-cards" aria-labelledby="loyalty-cards-title">
       <div class="loyalty-collection-header">
@@ -59,6 +60,8 @@
           <p data-reward-message></p>
         </div>
         {% include '_wallet_card.html' %}
+        <p class="loyalty-card-notice" data-card-notice hidden></p>
+        <p class="loyalty-card-notice" data-card-dates hidden></p>
         <figure class="loyalty-member-qr" hidden>
           <img width="148" height="148" alt="Your customer QR code">
           <figcaption></figcaption>

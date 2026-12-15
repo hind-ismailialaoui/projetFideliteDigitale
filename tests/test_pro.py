@@ -5,6 +5,7 @@ from pathlib import Path
 from random import Random
 from types import SimpleNamespace
 from unittest.mock import patch
+from uuid import uuid4
 
 import httpx
 from PIL import Image
@@ -143,20 +144,25 @@ class ProTests(unittest.TestCase):
         self.assertEqual(self.post('/pro', business_name=' a\tb ').status_code, 400)
         response = self.post('/pro/card', business_name=' Maison Canelle ', stamp_goal='8', reward='Free coffee')
         self.assertEqual(response.status_code, 303)
-        self.assertEqual(response.location, '/pro/card')
+        self.assertEqual(response.location, '/pro/cards')
+        cards = self.client.get(response.location).data
+        self.assertIn(b'Loyalty card saved.', cards)
+        self.assertEqual(cards.count(b'src="/pro/qr.png"'), 1)
+        self.assertEqual(cards.count(b'href="/pro/qr.png?download=1"'), 1)
         overview = self.client.get('/pro').data
-        for value in (b'Maison Canelle', b'href="/pro/card"', b'href="/pro/rewards"',
+        for value in (b'Maison Canelle', b'href="/pro/cards"', b'href="/pro/rewards"',
                       b'id="scan-customer"', b'href="/pro/settings"'):
             self.assertIn(value, overview)
         self.assertNotIn(b'href="/home"', overview)
         self.assertNotIn(b'id="card-settings"', overview)
+        self.assertNotIn(b'/pro/qr.png', overview)
         editor = self.client.get('/pro/card').data
         self.assertNotIn(b'href="/pro/settings"', editor)
         self.assertNotIn(b'href="/pro/settings"', self.client.get('/pro/rewards').data)
         self.assertIn(self.SIRET.encode(), self.client.get('/pro/settings').data)
         self.assertIn(b'id="card-settings"', editor)
-        self.assertIn(b'id="shop-qr"', editor)
-        self.assertIn(b'Loyalty card saved.', editor)
+        self.assertNotIn(b'/pro/qr.png', editor)
+        self.assertIn(b'alt="Example QR code"', editor)
         registry.assert_called_once_with(self.SIRET)
         first_qr = self.client.get('/pro/qr.png')
         self.assertEqual(first_qr.mimetype, 'image/png')
@@ -190,6 +196,268 @@ class ProTests(unittest.TestCase):
         self.assertEqual(self.post('/pro', business_name='Maison Canelle').status_code, 303)
         self.assertNotEqual(self.client.get('/pro/qr.png').data, first_qr.data)
 
+    @patch('app.authenticated_user')
+    def test_one_checkout_qr_lets_customers_choose_and_collect_on_separate_cards(self, authenticate):
+        merchant = self.verified_user()
+        authenticate.return_value = merchant
+        loyalty.save_merchant_profile(self.database, merchant.id, self.EMAIL, self.ESTABLISHMENT)
+        self.client.get('/pro')
+        self.assertEqual(self.post('/pro/card', business_name='Coffee', stamp_goal='2', reward='Espresso').status_code, 303)
+        original_qr = self.client.get('/pro/qr.png').data
+        coffee = loyalty.merchant_program(self.database, merchant.id)['code']
+        checkout = f'/join/{coffee}'
+        coffee_link = f'/join/offer/{coffee}'
+        self.assertEqual(self.client.get(checkout).location, coffee_link)
+
+        response = self.post('/pro/card?new=1', business_name='Lunch', stamp_goal='5', reward='Sandwich')
+        self.assertEqual(response.location, '/pro/cards')
+        lunch = next(offer['code'] for offer in loyalty.merchant_offers(self.database, merchant.id) if offer['name'] == 'Lunch')
+        lunch_link = f'/join/offer/{lunch}'
+        lunch_editor = f'/pro/card?card={lunch}'
+        page = self.client.get('/pro/cards').data
+        self.assertIn(b'Your checkout QR code', page)
+        self.assertEqual(page.count(b'src="/pro/qr.png"'), 1)
+        self.assertIn(lunch_editor.encode(), page)
+        self.assertEqual(self.client.get('/pro/qr.png').data, original_qr)
+
+        authenticate.return_value = None
+        page = self.client.get(checkout).data
+        self.assertIn(b'Maison Canelle', page)
+        self.assertIn(coffee_link.encode(), page)
+        self.assertIn(lunch_link.encode(), page)
+        self.assertIn(f'action="{coffee_link}"'.encode(), self.client.get(coffee_link).data)
+        self.assertIn(f'{coffee_link}?mode=login'.encode(), self.client.get(f'/forgot-password?shop={coffee}').data)
+
+        customer = SimpleNamespace(id='customer', user_metadata={'customer_profile_completed': True})
+        authenticate.return_value = customer
+        scan = self.post('/loyalty/scan', qr=loyalty.QR_PREFIX + coffee)
+        self.assertEqual(scan.json, {'shop_url': checkout})
+        self.assertFalse(loyalty.cards_for(self.database, customer.id))
+        for link in (coffee_link, lunch_link):
+            self.assertEqual(self.client.get(link, follow_redirects=True).status_code, 200)
+        cards = {card['name']: card for card in loyalty.cards_for(self.database, customer.id)}
+        self.assertEqual(set(cards), {'Coffee', 'Lunch'})
+
+        authenticate.return_value = merchant
+        self.assertEqual(cards['Lunch']['stamps'], 0)
+        editor = self.client.get(lunch_editor).data
+        self.assertNotIn(b'/pro/qr.png', editor)
+        self.assertRegex(editor, rb'id="stamp-goal"[^>]+\breadonly\b')
+        self.assertRegex(editor, rb'id="card-reward"[^>]+\breadonly\b')
+        self.assertIn(b'A customer has joined this offer.', editor)
+        self.assertEqual(self.post(lunch_editor, reward='Cake').status_code, 400)
+        self.assertEqual(self.post(lunch_editor, stamp_goal='3').status_code, 400)
+        payload = loyalty.MEMBER_QR_PREFIX + cards['Lunch']['id']
+        self.assertEqual(self.post('/pro/stamps', qr=payload, scan_id=uuid4().hex).json,
+                         {'card_name': 'Lunch', 'stamps': 1, 'stamp_goal': 5, 'added': True})
+        self.assertEqual(loyalty.owned_card(self.database, customer.id, cards['Coffee']['id'])['stamps'], 0)
+        self.assertEqual(self.post(lunch_editor, business_name='Lunch Club', background='#eadacc').status_code, 303)
+        self.assertEqual(self.client.get('/pro/qr.png').data, original_qr)
+
+        authenticate.return_value = SimpleNamespace(id='other-merchant')
+        loyalty.save_merchant_profile(self.database, 'other-merchant', 'other@example.org', self.ESTABLISHMENT)
+        self.assertEqual(self.client.get(lunch_editor).status_code, 404)
+        self.assertEqual(self.post(f'/pro/cards/{lunch}/enrollment', state='closed').status_code, 404)
+        self.assertEqual(self.post('/pro/stamps', qr=payload, scan_id=uuid4().hex).status_code, 404)
+
+    @patch('loyalty.shop_today', return_value='2026-12-12')
+    @patch('app.authenticated_user')
+    def test_scheduled_and_manual_closure_preserve_earned_rewards_and_the_original_qr(self, authenticate, today):
+        merchant = self.verified_user()
+        authenticate.return_value = merchant
+        loyalty.save_merchant_profile(self.database, merchant.id, self.EMAIL, self.ESTABLISHMENT)
+        self.client.get('/pro')
+        self.assertEqual(self.post('/pro/card', signup_ends_on='2026-02-30').status_code, 400)
+        self.assertEqual(self.post('/pro/card', business_name='Coffee', stamp_goal='1', reward='Free coffee',
+                                   signup_ends_on='2026-12-12').status_code, 303)
+        original_qr = self.client.get('/pro/qr.png').data
+        code = loyalty.merchant_program(self.database, merchant.id)['code']
+        checkout, selected, status = f'/join/{code}', f'/join/offer/{code}', f'/pro/cards/{code}/enrollment'
+        qr = loyalty.QR_PREFIX + code
+        card = loyalty.enroll(self.database, 'customer', qr)
+        self.assertIsNotNone(card)
+
+        today.return_value = '2026-12-13'
+        authenticate.return_value = None
+        self.assertIn(b'no cards open for sign-up', self.client.get(checkout).data)
+        self.assertEqual(self.client.get(selected).status_code, 410)
+        self.assertIsNone(loyalty.enroll(self.database, 'new-customer', qr))
+        authenticate.return_value = SimpleNamespace(id='new-customer', user_metadata={'customer_profile_completed': True})
+        with self.client.session_transaction() as browser:
+            browser['join_code'] = code
+        self.assertIn(b'no longer open for sign-up', self.client.get('/home').data)
+        self.assertEqual(self.post('/loyalty/scan', qr=qr).json, {'shop_url': checkout})
+        authenticate.return_value = SimpleNamespace(id='customer', user_metadata={'customer_profile_completed': True})
+        self.assertEqual(self.client.get(checkout).location, selected)
+        self.assertEqual(self.post('/loyalty/scan', qr=qr).json['id'], card['id'])
+
+        authenticate.return_value = merchant
+        self.assertIn(b'Sign-ups closed', self.client.get('/pro/cards').data)
+        self.assertEqual(self.post(status, state='open').status_code, 400)
+        self.assertTrue(loyalty.public_program(self.database, code)['enrollment_closed'])
+        self.assertEqual(self.post(status, state='closed').location, '/pro/cards')
+        self.assertEqual(self.client.get('/pro/qr.png').data, original_qr)
+        self.assertEqual(self.post('/pro/stamps', qr=loyalty.MEMBER_QR_PREFIX + card['id'], scan_id=uuid4().hex).json['stamps'], 1)
+        earned = loyalty.owned_card(self.database, 'customer', card['id'])
+        payload = loyalty.REWARD_QR_PREFIX + earned['reward_code']
+        self.assertTrue(self.post('/pro/stamps', qr=payload).json['redeemed'])
+        self.assertFalse(self.post('/pro/stamps', qr=payload).json['redeemed'])
+        self.assertTrue(loyalty.owned_card(self.database, 'customer', card['id'])['archived_at'])
+        self.assertIsNone(loyalty.replacement_card(self.database, 'customer', card['id']))
+        self.assertIsNone(loyalty.enroll(self.database, 'customer', qr))
+
+    @patch('loyalty.shop_today', return_value='2026-12-14')
+    @patch('app.authenticated_user')
+    def test_reactivating_a_closed_card_publishes_a_separate_offer_customers_choose(self, authenticate, _today):
+        merchant = self.verified_user()
+        authenticate.return_value = merchant
+        loyalty.save_merchant_profile(self.database, merchant.id, self.EMAIL, self.ESTABLISHMENT)
+        logo = BytesIO()
+        Image.new('RGB', (32, 32), '#b56e52').save(logo, 'PNG')
+        code = loyalty.save_merchant_program(self.database, merchant.id, 'Coffee', 4, 'Espresso',
+                                             design={'background': '#e0cdbb', 'stamp_color': '#aa3322'},
+                                             images={'logo': logo.getvalue()},
+                                             stamp_ends_on='2026-12-20', reward_ends_on='2026-12-24')
+        editor, copy_editor = f'/pro/card?card={code}', f'/pro/card?copy={code}'
+        self.assertIn(b'Close card', self.client.get(editor).data)
+        qr = loyalty.QR_PREFIX + code
+        checkout = f'/join/{code}'
+        customer = SimpleNamespace(id='customer', user_metadata={'customer_profile_completed': True})
+        original = loyalty.enroll(self.database, customer.id, qr)
+        stamp_payload = loyalty.MEMBER_QR_PREFIX + original['id']
+        self.assertEqual(self.post('/pro/stamps', qr=stamp_payload, scan_id=uuid4().hex).json['stamps'], 1)
+        original_qr = self.client.get('/pro/qr.png').data
+        self.assertEqual(self.post(f'/pro/cards/{code}/enrollment', state='closed').location, '/pro/cards')
+        listing = self.client.get('/pro/cards').data
+        self.assertIn(b'View card', listing)
+        self.assertNotIn(b'Edit card', listing)
+        self.assertNotIn(b'Reopen sign-ups', listing)
+        saved = self.client.get(editor).data
+        self.assertIn(b'Reactivate card', saved)
+        self.assertIn(b'20 Dec 2026', saved)
+        self.assertNotIn(b'id="card-settings"', saved)
+        self.assertEqual(self.post(editor, business_name='Changed', background='#ffffff').status_code, 409)
+
+        draft = self.client.get(copy_editor).data
+        self.assertIn(b'Publish card', draft)
+        self.assertIn(b'value="Coffee"', draft)
+        self.assertIn(b'id="stamp_ends_on" name="stamp_ends_on" type="date" value=""', draft)
+        self.assertEqual(len(loyalty.merchant_offers(self.database, merchant.id)), 1)
+        self.assertEqual(self.post(copy_editor, stamp_goal='0').status_code, 400)
+        self.assertEqual(len(loyalty.merchant_offers(self.database, merchant.id)), 1)
+        published = self.post(copy_editor, stamp_goal='6', reward='A free lunch', stamp_color='#123456',
+                              stamp_ends_on='2027-01-20', reward_ends_on='2027-01-27')
+        self.assertEqual(published.location, '/pro/cards')
+        latest = next(offer for offer in loyalty.merchant_offers(self.database, merchant.id) if offer['code'] != code)
+        self.assertEqual((latest['name'], latest['stamp_goal'], latest['background'], latest['stamp_color']),
+                         ('Coffee', 6, '#e0cdbb', '#123456'))
+        self.assertEqual(loyalty.program_artwork(self.database, latest['code'])['logo'], logo.getvalue())
+        self.assertEqual(loyalty.merchant_program(self.database, merchant.id, code)['stamp_color'], '#aa3322')
+        self.assertEqual(self.client.get('/pro/qr.png').data, original_qr)
+
+        authenticate.return_value = SimpleNamespace(id='visitor', user_metadata={'customer_profile_completed': True})
+        sole_offer = self.client.get(checkout).data
+        self.assertIn(b'Join new offer', sole_offer)
+        self.assertEqual(self.post('/loyalty/scan', qr=qr).json, {'shop_url': checkout})
+        self.assertFalse(loyalty.cards_for(self.database, 'visitor'))
+
+        authenticate.return_value = customer
+        choice = self.client.get(checkout).data
+        self.assertIn(b'View card', choice)
+        self.assertIn(b'New offer', choice)
+        self.assertEqual(len(loyalty.cards_for(self.database, customer.id)), 1)
+        self.assertEqual(self.client.get(f'/join/offer/{latest["code"]}', follow_redirects=True).status_code, 200)
+        cards = {card['program_code']: card for card in loyalty.cards_for(self.database, customer.id)}
+        self.assertEqual((cards[code]['id'], cards[code]['stamps'], cards[code]['reward']), (original['id'], 1, 'Espresso'))
+        self.assertEqual((cards[latest['code']]['stamps'], cards[latest['code']]['reward']), (0, 'A free lunch'))
+        authenticate.return_value = merchant
+        self.assertEqual(self.post('/pro/stamps', qr=stamp_payload, scan_id=uuid4().hex).json['stamps'], 2)
+
+    @patch('loyalty.shop_today', return_value='2026-12-14')
+    @patch('app.authenticated_user')
+    def test_offer_deadlines_archive_incomplete_cards_and_give_earned_rewards_a_claim_window(self, authenticate, today):
+        merchant = self.verified_user()
+        authenticate.return_value = merchant
+        loyalty.save_merchant_profile(self.database, merchant.id, self.EMAIL, self.ESTABLISHMENT)
+        self.client.get('/pro')
+        details = {'business_name': 'Winter coffee', 'stamp_goal': '2', 'reward': 'Coffee',
+                   'signup_ends_on': '2026-12-15', 'stamp_ends_on': '2026-12-16'}
+        self.assertIn(b'Choose a last day to claim', self.post('/pro/card', **details).data)
+        self.assertEqual(self.post('/pro/card', reward_ends_on='2026-12-16', **details).status_code, 400)
+        self.assertEqual(self.post('/pro/card', reward_ends_on='2026-12-18', background='#e0cdbb', **details).status_code, 303)
+        first_qr = self.client.get('/pro/qr.png').data
+        code = loyalty.merchant_program(self.database, merchant.id)['code']
+        enroll = loyalty.QR_PREFIX + code
+        cards = {user: loyalty.enroll(self.database, user, enroll) for user in ('unfinished', 'will-claim', 'will-expire')}
+
+        def stamp(card, count):
+            return self.post('/pro/stamps', qr=loyalty.MEMBER_QR_PREFIX + card['id'], scan_id=str(count) * 32)
+
+        today.return_value = '2026-12-16'
+        self.assertIsNone(loyalty.enroll(self.database, 'new-customer', enroll))
+        for card in cards.values():
+            self.assertEqual(stamp(card, 1).json['stamps'], 1)
+        rewards = {}
+        for user in ('will-claim', 'will-expire'):
+            card = cards[user]
+            self.assertEqual(stamp(card, 2).json['stamps'], 2)
+            rewards[user] = loyalty.REWARD_QR_PREFIX + loyalty.owned_card(self.database, user, card['id'])['reward_code']
+
+        today.return_value = '2026-12-17'
+        self.assertEqual(self.post('/pro/card', business_name='New title', background='#ffffff').status_code, 409)
+        self.assertEqual(stamp(cards['unfinished'], 2).status_code, 410)
+        archived = loyalty.owned_card(self.database, 'unfinished', cards['unfinished']['id'])
+        self.assertEqual((archived['archive_reason'], archived['name'], archived['background'], archived['stamps']),
+                         ('expired', 'Winter coffee', '#e0cdbb', 1))
+        self.assertEqual(archived['archived_at'], '2026-12-16T23:00:00+00:00')
+        self.assertIsNone(loyalty.owned_card(self.database, 'will-claim', cards['will-claim']['id'])['archived_at'])
+        self.assertEqual(self.post('/pro/card', stamp_ends_on='2026-12-17').status_code, 409)
+        self.assertIn(b'Rewards only', self.client.get('/pro/cards').data)
+
+        today.return_value = '2026-12-18'
+        self.assertTrue(self.post('/pro/stamps', qr=rewards['will-claim']).json['redeemed'])
+        self.assertIsNone(loyalty.replacement_card(self.database, 'will-claim', cards['will-claim']['id']))
+        today.return_value = '2026-12-19'
+        self.assertEqual(loyalty.archive_expired_cards(self.database), 1)
+        self.assertEqual(loyalty.archive_expired_cards(self.database), 0)
+        self.assertEqual(self.post('/pro/stamps', qr=rewards['will-expire']).status_code, 410)
+        self.assertEqual(self.client.get('/pro/qr.png').data, first_qr)
+        records = loyalty.rewards_given(self.database, merchant.id, '2000-01-01', '2099-01-01')
+        self.assertEqual([record['reward'] for record in records], ['Coffee'])
+        authenticate.return_value = SimpleNamespace(id='will-expire', user_metadata={'customer_profile_completed': True})
+        self.assertIn(b'Offer ended', self.client.get('/home').data)
+
+    @patch('loyalty.shop_today', return_value='2026-12-14')
+    @patch.dict('os.environ', SUPABASE_URL='https://test.example.org', SUPABASE_SECRET_KEY='test',
+                SENDGRID_API_KEY='test', EMAIL_FROM='from@example.org')
+    @patch('account_recovery.admin_client')
+    @patch('app.email_verification.send_message')
+    def test_offer_maintenance_sends_one_relevant_reminder_to_verified_customers(self, send, admin, today):
+        code = loyalty.save_merchant_program(self.database, 'shop', 'Winter coffee', 1, 'Coffee',
+                                             stamp_ends_on='2026-12-18', reward_ends_on='2026-12-20')
+        qr = loyalty.QR_PREFIX + code
+        loyalty.enroll(self.database, 'collecting', qr)
+        earned = loyalty.enroll(self.database, 'claiming', qr)
+        loyalty.enroll(self.database, 'unverified', qr)
+        loyalty.stamp_member_card(self.database, 'shop', loyalty.MEMBER_QR_PREFIX + earned['id'], uuid4().hex)
+        admin.return_value.get_user_by_id.side_effect = lambda user_id: SimpleNamespace(user=SimpleNamespace(
+            email=f'{user_id}@example.org', email_confirmed_at=None if user_id == 'unverified' else '2026-01-01',
+        ))
+        runner = app.test_cli_runner()
+        self.assertEqual(runner.invoke(args=['maintain-offers']).exit_code, 0)
+        send.assert_not_called()
+        run = runner.invoke(args=['maintain-offers', '--send-notices'])
+        self.assertEqual(run.exit_code, 0, run.output)
+        messages = {entry.args[0]: entry.args[2] for entry in send.call_args_list}
+        self.assertEqual(set(messages), {'collecting@example.org', 'claiming@example.org'})
+        self.assertIn('collect stamps through 18 Dec 2026', messages['collecting@example.org'])
+        self.assertIn('claim your earned reward through 20 Dec 2026', messages['claiming@example.org'])
+        run = runner.invoke(args=['maintain-offers', '--send-notices'])
+        self.assertEqual(run.exit_code, 0, run.output)
+        self.assertEqual(send.call_count, 2)
+        today.return_value = '2026-12-19'
+        self.assertIn('Archived 2 ended cards.', runner.invoke(args=['maintain-offers']).output)
+
     @patch('business_registry.find_establishment')
     @patch('app.authenticated_user')
     def test_creation_requires_a_public_active_establishment(self, authenticate, registry):
@@ -213,9 +481,15 @@ class ProTests(unittest.TestCase):
         registry.return_value = self.ESTABLISHMENT
         loyalty.program_qr(self.database, 'bakery', 'Bakery')
         with loyalty.database(self.database) as connection:
-            connection.execute("INSERT INTO merchant_programs VALUES ('merchant-1', 'bakery')")
+            connection.execute("INSERT INTO merchant_programs VALUES ('merchant-1', 'bakery', 1)")
             connection.execute("INSERT INTO merchant_establishments (owner_user_id, siret) VALUES ('merchant-1', ?)", (self.SIRET,))
-        self.assertIn(b'Complete your business details', self.client.get('/pro').data)
+        setup = self.client.get('/pro').data
+        self.assertIn(b'Complete your business details', setup)
+        self.assertIn(b'href="/pro/cards"', setup)
+        self.assertNotIn(b'/pro/qr.png', setup)
+        cards = self.client.get('/pro/cards').data
+        self.assertEqual(cards.count(b'src="/pro/qr.png"'), 1)
+        self.assertNotIn(b'Edit card', cards)
         self.assertNotIn(b'name="phone"', self.client.get('/pro/register').data)
         original = self.client.get('/pro/qr.png').data
         self.assertEqual(self.post('/pro/register', email=self.EMAIL).location, '/pro')
@@ -224,8 +498,16 @@ class ProTests(unittest.TestCase):
         self.assertEqual(self.client.get('/pro/qr.png').data, original)
 
     def test_old_siret_table_is_migrated_without_losing_records(self):
-        loyalty.program_qr(self.database, 'bakery', 'Bakery')
+        qr = loyalty.program_qr(self.database, 'bakery', 'Bakery')
+        card = loyalty.enroll(self.database, 'existing-customer', qr)
         with loyalty.database(self.database) as connection:
+            connection.execute("DROP TABLE merchant_programs")
+            connection.execute("""
+                CREATE TABLE merchant_programs (
+                    owner_user_id TEXT PRIMARY KEY,
+                    program_slug TEXT NOT NULL UNIQUE REFERENCES loyalty_programs (slug)
+                )
+            """)
             connection.execute("INSERT INTO merchant_programs VALUES ('existing-owner', 'bakery')")
             connection.execute("DROP TABLE merchant_establishments")
             connection.execute("""
@@ -238,6 +520,13 @@ class ProTests(unittest.TestCase):
         loyalty.save_merchant_profile(self.database, 'new-owner', self.EMAIL, self.ESTABLISHMENT)
         self.assertEqual(loyalty.merchant_profile(self.database, 'existing-owner')['siret'], self.SIRET)
         self.assertEqual(loyalty.merchant_profile(self.database, 'new-owner')['email'], self.EMAIL)
+        original_code = qr.removeprefix(loyalty.QR_PREFIX)
+        self.assertEqual(loyalty.merchant_program(self.database, 'existing-owner')['code'], original_code)
+        loyalty.save_merchant_program(self.database, 'existing-owner', 'Lunch', 5, 'Lunch', new=True)
+        self.assertEqual(len(loyalty.counter_shop(self.database, original_code)['offers']), 2)
+        self.assertEqual(loyalty.enroll(self.database, 'existing-customer', qr)['id'], card['id'])
+        with loyalty.database(self.database) as connection:
+            self.assertFalse(connection.execute("PRAGMA foreign_key_check").fetchall())
 
     @patch('app.authenticated_user')
     def test_card_design_saves_artwork_and_applies_to_existing_cards(self, authenticate):

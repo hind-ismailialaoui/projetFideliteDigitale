@@ -88,7 +88,7 @@ function refresh() {
   }
   for (const button of steps) {
     const step = Number(button.dataset.stampStep);
-    button.disabled = goal.validity.valid && (previewGoal + step < min || previewGoal + step > max);
+    button.disabled = goal.readOnly || (goal.validity.valid && (previewGoal + step < min || previewGoal + step > max));
   }
 }
 

@@ -1,0 +1,29 @@
+<div class="offer-summary">
+  <span class="loyalty-card-thumbnail" style="--card-background: {{ offer.appearance.background }}; --card-foreground: {{ offer.appearance.foreground }}" aria-hidden="true">
+    {% if offer.appearance.logo %}
+    <img class="loyalty-card-thumbnail-image" src="{{ offer.appearance.logo }}" alt="" width="44" height="44">
+    {% else %}
+    {{ offer.name[:1] | upper }}
+    {% endif %}
+  </span>
+  <div class="offer-description">
+    <h2>{{ offer.name }}</h2>
+    <p>{{ offer.stamp_goal }} {{ 'stamp' if offer.stamp_goal == 1 else 'stamps' }}{% if offer.reward %} · {{ offer.reward }}{% endif %}</p>
+    {% if request.endpoint == 'pro_cards' %}
+    <span class="offer-status">{{ 'Offer ended' if offer.rewards_closed else 'Rewards only' if offer.stamps_closed else 'Sign-ups closed' if offer.enrollment_closed else 'Open for sign-ups' }}</span>
+    {% elif offer.enrolled %}
+    <span class="offer-status">{{ 'Reward ready' if offer.stamps_closed else 'Sign-ups closed · You can finish your card' if offer.enrollment_closed else 'In your account' }}</span>
+    {% elif offer.relaunched %}
+    <span class="offer-status">New offer · Starts at zero stamps</span>
+    {% endif %}
+    {% if offer.signup_ends_on and not offer.enrollment_closed and not offer.enrolled %}
+    <p>Join through <time datetime="{{ offer.signup_ends_on }}">{{ offer.signup_ends_on | offer_date }}</time></p>
+    {% endif %}
+    {% if offer.stamp_ends_on and not offer.stamps_closed %}
+    <p>Collect stamps through <time datetime="{{ offer.stamp_ends_on }}">{{ offer.stamp_ends_on | offer_date }}</time></p>
+    {% endif %}
+    {% if offer.reward_ends_on and not offer.rewards_closed %}
+    <p>Claim rewards through <time datetime="{{ offer.reward_ends_on }}">{{ offer.reward_ends_on | offer_date }}</time></p>
+    {% endif %}
+  </div>
+</div>

@@ -2,6 +2,7 @@ import hashlib
 import json
 import re
 import time
+from datetime import date
 from io import BytesIO
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -131,6 +132,10 @@ class GoogleWallet:
 
     def sync_card(self, card, images, *, test=False):
         class_id, object_id = self.ids(card, test=test)
+        resource = f"loyaltyObject/{object_id}"
+        if card.get("archived_at"):
+            self.request("PATCH", resource, fields={"state": "EXPIRED", "barcode": None}, allow=(404,))
+            return class_id, object_id
         self.sync_class(class_id, card, images)
         points = f"{card.get('stamps', 0)} / {card['stamp_goal']}"
         reward_code = card.get("reward_code")
@@ -139,14 +144,19 @@ class GoogleWallet:
         alternate = REWARD_ACTION if reward_code else STAMP_ACTION
         if test:
             barcode, alternate = TEST_BARCODE, "Test card"
+        deadlines = [
+            {"id": field, "header": label, "body": date.fromisoformat(card[field]).strftime("%d %b %Y")}
+            for field, label in (("stamp_ends_on", "Last day to collect stamps"), ("reward_ends_on", "Last day to claim reward"))
+            if card.get(field)
+        ]
         fields = {
             "id": object_id, "classId": class_id, "state": "ACTIVE",
             "barcode": {"type": "QR_CODE", "value": barcode, "alternateText": alternate},
             "loyaltyPoints": {"label": STAMP_LABEL, "balance": {"string": points}},
+            "textModulesData": deadlines,
             "secondaryLoyaltyPoints": {"label": "Reward ready" if reward_code else "Reward",
                                        "balance": {"string": reward}} if reward else None,
         }
-        resource = f"loyaltyObject/{object_id}"
         if self.request("PATCH", resource, fields=fields, allow=(404,)).status_code == 404:
             initial = {key: value for key, value in fields.items() if value is not None}
             if self.request("POST", "loyaltyObject", fields=initial, allow=(409,)).status_code == 409:

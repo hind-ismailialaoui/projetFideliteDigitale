@@ -1,6 +1,6 @@
 import hashlib
 import json
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
@@ -130,6 +130,11 @@ def build_pass(card, config, *, test=False):
         reward = {"key": "reward", "label": "REWARD", "value": card["reward"]}
         fields["storeCard"]["secondaryFields"] = [reward]
         fields["storeCard"]["backFields"] = [{**reward, "key": "reward-details"}]
+    for field, label in (("stamp_ends_on", "LAST DAY TO COLLECT STAMPS"), ("reward_ends_on", "LAST DAY TO CLAIM REWARD")):
+        if deadline := card.get(field):
+            fields["storeCard"].setdefault("backFields", []).append({
+                "key": field, "label": label, "value": date.fromisoformat(deadline).strftime("%d %b %Y"),
+            })
     if test:
         fields["storeCard"].setdefault("backFields", []).append({
             "key": "test-pass", "label": "TEST PASS", "value": "Issued to check the card layout in Apple Wallet.",
